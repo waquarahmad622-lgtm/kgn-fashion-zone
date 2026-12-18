@@ -11,4 +11,6 @@ verify_jwt = false # Public catalogue/registration; user and admin actions valid
 
 [functions.kgn-backup]
 verify_jwt = false # Validates retailer JWT, exact origin and CSRF header before every action.
-  
+
+[functions.kgn-order-whatsapp-dispatch]
+verify_jwt = false # Dispatcher validates a short-lived, single-use HMAC before claiming jobs.
