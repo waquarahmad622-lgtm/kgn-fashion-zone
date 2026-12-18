@@ -62,7 +62,10 @@ Deno.serve(async req => {
   const key = Deno.env.get('RAZORPAY_KEY_ID'), secret = Deno.env.get('RAZORPAY_KEY_SECRET');
   if (!key || !secret) return json({ error: 'Online payment is not available. Contact the store.' }, 503);
   const authorization = 'Basic ' + btoa(key + ':' + secret);
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const chatCheckout = Boolean(body.id && serviceKey && req.headers.get('x-kgn-checkout-source') === 'whatsapp' &&
+    req.headers.get('authorization') === `Bearer ${serviceKey}`);
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false } });
   let id = body.id;
   try {
     const { data: accessConfig, error: configError } = await db.from('kgn_commerce_settings').select('retailer_access_required').eq('id', 1).single();
@@ -114,7 +117,7 @@ Deno.serve(async req => {
           amount: claim.amount, currency: 'INR', accept_partial: false, reference_id: id,
           description: 'K.G.N. Fashion Zone order ' + id + ' — delivery charge payable separately to courier',
           expire_by: claim.expire_by, notify: { sms: false, email: false }, reminder_enable: false,
-          callback_url: origin + '/kgn-fashion-zone/index.html?checkout_return=' + id, callback_method: 'get',
+          ...(chatCheckout ? {} : { callback_url: origin + '/kgn-fashion-zone/index.html?checkout_return=' + id, callback_method: 'get' }),
           notes: { kgn_order_id: id, delivery_payment: 'courier_collect' },
         }),
       });
