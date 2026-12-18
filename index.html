@@ -372,7 +372,11 @@ close.addEventListener('click',()=>modal.close());modal.addEventListener('click'
 <script src="./retailer-access.js?v=49" defer></script>
 <script src="./customer-data.js?v=50" defer></script>
 <script>
-if (new URLSearchParams(location.search).get('retailer') === 'login') {
+const entry = new URLSearchParams(location.search);
+if (entry.get('catalog') === '1') {
+  addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => setPage('catalog')), {once:true});
+}
+if (entry.get('retailer') === 'login') {
   addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(), {once:true});
 }
 </script>
