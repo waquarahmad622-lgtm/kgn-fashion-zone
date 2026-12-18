@@ -11,7 +11,10 @@ const headers = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store',
 };
-const blank = { checkout_allowed: 'no', order_id: '', amount: '', payment_url: '' };
+const blank = {
+  checkout_allowed: 'no', order_id: '', amount: '', payment_url: '',
+  reply: 'भुगतान लिंक नहीं मिला। उसी ऑर्डर के लिए K.G.N. ऐप से नया कोड लें और अपने रजिस्टर WhatsApp नंबर से भेजें।',
+};
 const encode = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const hash = async (value: string) => encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
 const respond = (payload: Record<string, unknown>, status = 200) => Response.json(payload, { headers, status });
@@ -65,11 +68,13 @@ async function redeem(req: Request, code: unknown, sender: unknown) {
   if (!data || !Number.isSafeInteger(data.amount_paise) || data.amount_paise <= 0 || !validGatewayURL(data.payment_url)) {
     return respond(blank);
   }
+  const amount = (data.amount_paise / 100).toFixed(2);
   return respond({
     checkout_allowed: 'yes',
     order_id: data.order_id,
-    amount: (data.amount_paise / 100).toFixed(2),
+    amount,
     payment_url: data.payment_url,
+    reply: `आपके K.G.N. ऑर्डर ${data.order_id.slice(-8)} की देय रकम ₹${amount} है। डिलीवरी शुल्क कूरियर को अलग देना है।\n\nRazorpay पर भुगतान करें।\n${data.payment_url}`,
   });
 }
 
