@@ -374,7 +374,13 @@ close.addEventListener('click',()=>modal.close());modal.addEventListener('click'
 <script>
 const entry = new URLSearchParams(location.search);
 if (entry.get('catalog') === '1') {
-  addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => setPage('catalog')), {once:true});
+  const sku = entry.get('sku') || '';
+  addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
+    if (/^[a-z0-9][a-z0-9-]{0,39}$/i.test(sku)) {
+      document.getElementById('searchInput').value = sku;
+    }
+    setPage('catalog');
+  }), {once:true});
 }
 if (entry.get('retailer') === 'login') {
   addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(), {once:true});
