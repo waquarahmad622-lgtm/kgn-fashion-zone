@@ -5,6 +5,7 @@ type Job = {
   audience: 'customer' | 'staff';
   dispatch_claim: string;
   phone: string;
+  recipient_name: string;
   amount_paise: number;
   route: { id: string; key: string };
 };
@@ -21,12 +22,13 @@ const encoder = new TextEncoder();
 async function sendToBotbiz(job: Job): Promise<Outcome> {
   if (!uuid.test(job.route?.id) || !hex.test(job.route?.key) ||
     !uuid.test(job.order_id) || !/^91[6-9][0-9]{9}$/.test(job.phone) ||
-    !Number.isSafeInteger(job.amount_paise) || job.amount_paise <= 0) {
+    !job.recipient_name?.trim() || !Number.isSafeInteger(job.amount_paise) || job.amount_paise <= 0) {
     return { state: 'review', status: null };
   }
 
   const body = JSON.stringify({
     phone: job.phone,
+    name: job.recipient_name.trim().slice(0, 100),
     order_id: job.order_id,
     amount: (job.amount_paise / 100).toFixed(2),
     payment_state: 'भुगतान प्राप्त',
@@ -49,7 +51,8 @@ async function sendToBotbiz(job: Job): Promise<Outcome> {
     if (response.status >= 500 || response.status === 408) return { state: 'review', status: response.status };
     if (!response.ok) return { state: 'rejected', status: response.status };
     const receipt = await response.json();
-    return { state: receipt?.success === true ? 'accepted' : 'review', status: response.status };
+    const accepted = receipt?.success === true && uuid.test(receipt?.data?.executionId || '');
+    return { state: accepted ? 'accepted' : 'review', status: response.status };
   } catch {
     // A timeout or an unreadable reply does not establish whether a message was submitted.
     return { state: 'review', status: null };
