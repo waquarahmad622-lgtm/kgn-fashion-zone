@@ -375,12 +375,61 @@ close.addEventListener('click',()=>modal.close());modal.addEventListener('click'
 const entry = new URLSearchParams(location.search);
 if (entry.get('catalog') === '1') {
   const sku = entry.get('sku') || '';
+  const validSku = /^[a-z0-9][a-z0-9-]{0,39}$/i.test(sku);
   addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
-    if (/^[a-z0-9][a-z0-9-]{0,39}$/i.test(sku)) {
-      document.getElementById('searchInput').value = sku;
-    }
+    const search = document.getElementById('searchInput');
+    if (validSku) search.value = sku;
     setPage('catalog');
+    if (validSku && entry.get('choose') === '1') openLinkedBundle(sku, search);
   }), {once:true});
+}
+
+function openLinkedBundle(sku, search) {
+  const retailer = window.KGNRetailer;
+  const accountDialog = document.getElementById('kgnRetailerDialog');
+  if (!retailer || !accountDialog) return;
+
+  let loginRequested = accountDialog.open;
+  let framePending = false;
+  const stop = () => {
+    document.removeEventListener('kgn:cart-updated', check);
+    accountDialog.removeEventListener('close', check);
+  };
+
+  function check() {
+    if (framePending) return;
+    framePending = true;
+    requestAnimationFrame(() => {
+      framePending = false;
+      if (search.value !== sku || (page !== 'catalog' && !loginRequested)) {
+        stop();
+        return;
+      }
+      if (!window.KGNBundle?.ready() || accountDialog.open) return;
+      const product = products.find(item => item.active && item.sku.toUpperCase() === sku.toUpperCase());
+      if (!product) return;
+      if (!retailer.allowed()) {
+        if (loginRequested) {
+          stop();
+        } else {
+          loginRequested = true;
+          retailer.open();
+        }
+        return;
+      }
+      if (!Array.isArray(product.sizeOptions)) return;
+      if (page !== 'catalog') setPage('catalog');
+      const buttons = document.querySelectorAll('#catalogGrid [data-add]');
+      const button = Array.from(buttons).find(item => item.dataset.add === product.id);
+      if (!button) return;
+      stop();
+      button.click();
+    });
+  }
+
+  document.addEventListener('kgn:cart-updated', check);
+  accountDialog.addEventListener('close', check);
+  check();
 }
 if (entry.get('retailer') === 'login') {
   addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(), {once:true});
