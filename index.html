@@ -374,17 +374,18 @@ close.addEventListener('click',()=>modal.close());modal.addEventListener('click'
 <script>
 const entry = new URLSearchParams(location.search);
 if (entry.get('catalog') === '1') {
-  const sku = entry.get('sku') || '';
+  const selection = /^([a-z0-9][a-z0-9-]{0,39})_([a-z0-9-]{1,14})_([3456])_([3456])$/i.exec(entry.get('selection') || '');
+  const sku = selection?.[1] || entry.get('sku') || '';
   const validSku = /^[a-z0-9][a-z0-9-]{0,39}$/i.test(sku);
   addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
     const search = document.getElementById('searchInput');
     if (validSku) search.value = sku;
     setPage('catalog');
-    if (validSku && entry.get('choose') === '1') openLinkedBundle(sku, search);
+    if (validSku && (selection || entry.get('choose') === '1')) openLinkedBundle(sku, search, selection?.slice(2));
   }), {once:true});
 }
 
-function openLinkedBundle(sku, search) {
+function openLinkedBundle(sku, search, selection) {
   const retailer = window.KGNRetailer;
   const accountDialog = document.getElementById('kgnRetailerDialog');
   if (!retailer || !accountDialog) return;
@@ -424,12 +425,24 @@ function openLinkedBundle(sku, search) {
       if (!button) return;
       stop();
       button.click();
+      if (selection) chooseLinkedOptions(selection);
     });
   }
 
   document.addEventListener('kgn:cart-updated', check);
   accountDialog.addEventListener('close', check);
   check();
+}
+
+function chooseLinkedOptions([size, pack, pieces]) {
+  const dialog = document.getElementById('kgnBundleDialog');
+  if (!dialog?.open) return;
+  const select = (field, value) => {
+    const option = dialog.querySelector(`button[data-kgn-${field}="${value}"]`);
+    option?.click();
+    return Boolean(option);
+  };
+  if (select('size', size) && select('pack', pack)) select('pieces', pieces);
 }
 if (entry.get('retailer') === 'login') {
   addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(), {once:true});
