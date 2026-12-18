@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>भुगतान रसीद · K.G.N. Fashion Zone</title>
+<style>
+  body{margin:0;background:#f5f5f5;color:#242424;font:16px/1.55 system-ui,sans-serif}
+  main{max-width:700px;margin:24px auto;padding:24px;background:#fff;border-radius:12px}
+  h1{font-size:1.6rem;margin:0 0 .5rem}
+  h2{font-size:1.2rem}
+  .address{margin:0;color:#555}
+  [hidden]{display:none!important}
+  .actions{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}
+  button,a{font:inherit;color:#a61728}
+  button{padding:8px 14px;border:1px solid #a61728;border-radius:7px;background:#fff;cursor:pointer}
+  table{width:100%;border-collapse:collapse;font-size:.93rem}
+  th,td{padding:9px 5px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
+  th:nth-child(n+3),td:nth-child(n+3){text-align:right}
+  .wrap{overflow-x:auto}
+  .summary{display:grid;grid-template-columns:auto auto;gap:6px 20px;justify-content:end}
+  dt{text-align:right} dd{margin:0;text-align:right;font-weight:600}
+  #orderId{overflow-wrap:anywhere}
+  @media(max-width:720px){main{margin:0;padding:16px;border-radius:0}.summary{font-size:.94rem}}
+  @media print{body{background:#fff}main{margin:0;max-width:none;padding:0}.actions,#status{display:none}.wrap{overflow:visible}tr{break-inside:avoid}}
+</style>
+<script src="./cloud-config.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+<script src="./receipt.js?v=1" defer></script>
+</head>
+<body>
+<main>
+  <h1>K.G.N. FASHION ZONE</h1>
+  <p class="address">खान मार्केट, बरदहिया बाज़ार, खलीलाबाद, संत कबीर नगर, उत्तर प्रदेश 272175</p>
+  <h2>भुगतान रसीद</h2>
+  <p id="status" role="status">रसीद खोली जा रही है…</p>
+  <div id="signIn" class="actions" hidden>
+    <a href="./index.html?retailer=login" target="_blank" rel="noopener noreferrer">दुकानदार खाते में लॉगिन करें ↗</a>
+    <button type="button" id="retry">रसीद फिर खोलें</button>
+  </div>
+  <section id="receipt" hidden>
+    <p>ऑर्डर <bdi id="orderId"></bdi><br>भुगतान की तारीख <bdi id="paidAt"></bdi></p>
+    <div class="wrap">
+      <table>
+        <thead><tr><th scope="col">सामान</th><th scope="col">साइज़</th><th scope="col">पीस</th><th scope="col">प्रति पीस</th><th scope="col">रकम</th></tr></thead>
+        <tbody id="items"></tbody>
+      </table>
+    </div>
+    <dl class="summary">
+      <dt>माल की रकम</dt><dd id="subtotal"></dd>
+      <dt>डिलीवरी</dt><dd id="shipping"></dd>
+      <dt>भुगतान प्राप्त</dt><dd id="total"></dd>
+    </dl>
+    <div class="actions"><button type="button" id="print">प्रिंट करें / PDF सहेजें</button></div>
+  </section>
+</main>
+</body>
+</html>
