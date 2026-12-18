@@ -14,3 +14,6 @@ verify_jwt = false # Validates retailer JWT, exact origin and CSRF header before
 
 [functions.kgn-order-whatsapp-dispatch]
 verify_jwt = false # Dispatcher validates a short-lived, single-use HMAC before claiming jobs.
+
+[functions.kgn-chat-checkout]
+verify_jwt = false # Requires the Botbiz shared secret before accepting a verified sender.
