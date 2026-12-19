@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
+import { addListing } from './catalog-add.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -76,6 +77,7 @@ Deno.serve(async request => {
     if (!phone) return reply('approval_required', blocked);
     const action = request.headers.get('x-kgn-whatsapp-action');
     if (action === 'catalog_admin') return await applyCatalogVisibility(request, phone);
+    if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
 
     if (action === 'catalog') {
       const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
