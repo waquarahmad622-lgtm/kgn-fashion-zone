@@ -1,12 +1,81 @@
 /* Owner-only application review and explicitly reviewed public catalogue photos. */
 (()=>{'use strict';
 const $=id=>document.getElementById(id);let rows=[],working=false,publicPaths=[],newFiles=[],publicProduct=null;
+let phoneFilter='', listRequest=0;
 const panel=document.createElement('section');panel.className='panel';panel.id='kgnRetailerAdmin';
-panel.innerHTML='<div class="section-head"><h2>दुकानदार · Registration और approval</h2><button type="button" id="kgnRetailerReload">Refresh</button></div><p>जानकारी और दुकान की फोटो जाँचकर account approve करें। यह हर order की approval नहीं है। OTP के बिना दर्ज मोबाइल को verified न मानें।</p><p id="kgnRetailerAdminNote" role="status"></p><div id="kgnRetailerList"></div>';
+panel.innerHTML='<div class="section-head"><h2>दुकानदार · Registration और approval</h2><button type="button" id="kgnRetailerReload">Refresh</button></div><p>जानकारी और दुकान की फोटो जाँचकर account approve करें। यह हर order की approval नहीं है। OTP के बिना दर्ज मोबाइल को verified न मानें।</p><form id="kgnRetailerPhoneSearch" role="search" aria-label="दुकानदार खोज"><label for="kgnRetailerPhone">मोबाइल नंबर से दुकानदार खोजें</label><input type="search" inputmode="tel" autocomplete="off" maxlength="28" id="kgnRetailerPhone" placeholder="पूरा मोबाइल नंबर या आख़िरी अंक"><div class="kgn-retailer-actions"><button type="submit" class="primary">खोजें</button><button type="button" class="ghost" id="kgnRetailerClearSearch">खोज हटाएँ</button></div></form><p id="kgnRetailerAdminNote" role="status"></p><div id="kgnRetailerList"></div>';
 const photos=document.createElement('section');photos.className='kgn-public-photos';photos.innerHTML='<h3>Public catalogue · बिना भाव वाली photos</h3><p>ये फोटो सभी visitors देख सकेंगे। Original catalogue ऊपर सुरक्षित रहता है और केवल approved दुकानदारों को दिखता है। भाव फोटो, product title या description में न लिखें।</p><p id="kgnPublicPhotoHelp"></p><div id="kgnPublicPhotoPreview"></div><label>अलग बिना भाव वाली photos जोड़ें<input id="kgnPublicPhotoFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><label><input type="checkbox" id="kgnPublicPhotoConsent"> मैंने जाँचा है: इन public photos में कोई भाव / rate नहीं है।</label><div class="kgn-retailer-actions"><button type="button" id="kgnPublicPhotoSave">Public photos save करें</button><button type="button" id="kgnPublicPhotoCopy">ऊपर की photos को public में copy करें</button></div><p id="kgnPublicPhotoNote" role="status"></p>';
 function note(value,bad=false){$('kgnRetailerAdminNote').textContent=value;$('kgnRetailerAdminNote').className=bad?'status error':''}
-async function load(){if(!db||!sessionUser)return;const {data,error}=await db.from('kgn_retailers').select('*').order('created_at',{ascending:false}).limit(250);if(error){note('दुकानदार सूची load नहीं हुई। Refresh करें।',true);return;}rows=data||[];note(rows.length+' applications');render()}
-function render(){const list=$('kgnRetailerList');list.replaceChildren();if(!rows.length){list.textContent='अभी कोई नया आवेदन नहीं है।';return;}for(const r of rows){const card=document.createElement('article');card.className='kgn-retailer-card';card.innerHTML=`<h3>${esc(r.shop_name)} · ${esc(r.status)}</h3><p>${esc(r.contact_name)}\n${esc(r.address)}\n${esc(r.city)}</p><p><a href="tel:+91${esc(r.phone)}">+91 ${esc(r.phone)}</a> · मोबाइल OTP verification का प्रमाण नहीं</p>${r.gst?`<p>GST (दुकानदार द्वारा दिया गया): ${esc(r.gst)}</p>`:''}${r.proof_path?`<button type="button" data-proof="${esc(r.user_id)}">दुकान की फोटो / visiting card देखें</button>${r.status==='approved'?'<button type="button" data-delete-proof>जाँची हुई photo / visiting card हटाएँ</button>':''}`:'<p>पहचान की photo हटा दी गई है। नाम, मोबाइल, पता और account सुरक्षित हैं।</p>'}<div data-proof-host></div><label>दुकानदार को दिखने वाली सूचना<textarea maxlength="500" data-note>${esc(r.review_note)}</textarea></label><label>Account status<select data-review><option value="pending">Pending · जाँच बाकी</option><option value="approved">Approved · भाव और order चालू</option><option value="rejected">Rejected · आवेदन अस्वीकृत</option><option value="blocked">Blocked · access बंद</option></select></label><div class="kgn-retailer-actions"><button type="button" data-save-retailer="${esc(r.user_id)}">Status save करें</button></div><section><h4>ग्राहक password भूल गया?</h4><p>नीचे से केवल अंकों वाला reset code बनाएँ। ग्राहक इसे App → Login → Password भूल गए? में भरकर अपना नया password बनाएगा।</p><button class="btn btn-red" type="button" data-recovery-code="${esc(r.user_id)}">Reset code बनाएँ · Forgot password</button></section><details><summary>दूसरा विकल्प: अस्थायी Login password</summary><p>यह ग्राहक का वर्तमान password बदल देगा। पूरा अस्थायी password सामान्य Login के Password खाने में भरना है। इसे Reset code वाले खाने में न भरें।</p><button type="button" data-reset-retailer="${esc(r.user_id)}">अस्थायी Login password बनाएँ</button></details><p data-result role="status"></p>`;card.querySelector('[data-review]').value=r.status;
+function retailerPhoneQuery(value) {
+  const input = value.normalize('NFKC').trim().replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x0966));
+  if (!input) return '';
+  if (!/^\+?[\d\s().-]+$/.test(input)) return null;
+  let digits = input.replace(/\D/g, '');
+  if (input.startsWith('+')) {
+    if (!digits.startsWith('91')) return null;
+    digits = digits.slice(2);
+  } else digits = digits.replace(/^(?:0091|91|0)(?=\d{10}$)/, '');
+  return /^\d{1,10}$/.test(digits) ? digits : null;
+}
+
+async function load() {
+  if (!db || !sessionUser) return;
+  const owner = sessionUser.id;
+  const request = ++listRequest;
+  const filter = phoneFilter;
+  try {
+    let query = db.from('kgn_retailers').select('*');
+    if (filter) query = query.like('phone', '%' + filter + '%');
+    const {data, error} = await query.order('created_at', {ascending:false}).limit(250);
+    if (request !== listRequest || owner !== sessionUser?.id) return;
+    if (error) throw error;
+    rows = data || [];
+    note(filter ? rows.length + ' दुकानदार मिले' : rows.length + ' applications');
+    render();
+  } catch {
+    if (request === listRequest && owner === sessionUser?.id) {
+      note('दुकानदार सूची load नहीं हुई। Refresh करें।', true);
+    }
+  }
+}
+
+function findRetailers(filter) {
+  phoneFilter = filter;
+  rows = [];
+  $('kgnRetailerList').replaceChildren();
+  note(filter ? 'मोबाइल नंबर खोजा जा रहा है…' : 'दुकानदार सूची लोड हो रही है…');
+  return load();
+}
+
+function installPhoneSearch() {
+  const input = $('kgnRetailerPhone');
+  $('kgnRetailerPhoneSearch').onsubmit = e => {
+    e.preventDefault();
+    const filter = retailerPhoneQuery(input.value);
+    if (filter === null) {
+      note('मोबाइल नंबर या उसके आख़िरी अंक सही भरें।', true);
+      return;
+    }
+    findRetailers(filter);
+  };
+  $('kgnRetailerClearSearch').onclick = () => {
+    input.value = '';
+    findRetailers('');
+    input.focus();
+  };
+  input.oninput = () => {
+    if (!input.value && phoneFilter) findRetailers('');
+  };
+  $('logoutBtn')?.addEventListener('click', () => {
+    listRequest++;
+    phoneFilter = '';
+    rows = [];
+    input.value = '';
+    $('kgnRetailerList').replaceChildren();
+    note('');
+  });
+}
+function render(){const list=$('kgnRetailerList');list.replaceChildren();if(!rows.length){list.textContent=phoneFilter?'इस मोबाइल नंबर से कोई दुकानदार नहीं मिला।':'अभी कोई नया आवेदन नहीं है।';return;}for(const r of rows){const card=document.createElement('article');card.className='kgn-retailer-card';card.innerHTML=`<h3>${esc(r.shop_name)} · ${esc(r.status)}</h3><p>${esc(r.contact_name)}\n${esc(r.address)}\n${esc(r.city)}</p><p><a href="tel:+91${esc(r.phone)}">+91 ${esc(r.phone)}</a> · मोबाइल OTP verification का प्रमाण नहीं</p>${r.gst?`<p>GST (दुकानदार द्वारा दिया गया): ${esc(r.gst)}</p>`:''}${r.proof_path?`<button type="button" data-proof="${esc(r.user_id)}">दुकान की फोटो / visiting card देखें</button>${r.status==='approved'?'<button type="button" data-delete-proof>जाँची हुई photo / visiting card हटाएँ</button>':''}`:'<p>पहचान की photo हटा दी गई है। नाम, मोबाइल, पता और account सुरक्षित हैं।</p>'}<div data-proof-host></div><label>दुकानदार को दिखने वाली सूचना<textarea maxlength="500" data-note>${esc(r.review_note)}</textarea></label><label>Account status<select data-review><option value="pending">Pending · जाँच बाकी</option><option value="approved">Approved · भाव और order चालू</option><option value="rejected">Rejected · आवेदन अस्वीकृत</option><option value="blocked">Blocked · access बंद</option></select></label><div class="kgn-retailer-actions"><button type="button" data-save-retailer="${esc(r.user_id)}">Status save करें</button></div><section><h4>ग्राहक password भूल गया?</h4><p>नीचे से केवल अंकों वाला reset code बनाएँ। ग्राहक इसे App → Login → Password भूल गए? में भरकर अपना नया password बनाएगा।</p><button class="btn btn-red" type="button" data-recovery-code="${esc(r.user_id)}">Reset code बनाएँ · Forgot password</button></section><details><summary>दूसरा विकल्प: अस्थायी Login password</summary><p>यह ग्राहक का वर्तमान password बदल देगा। पूरा अस्थायी password सामान्य Login के Password खाने में भरना है। इसे Reset code वाले खाने में न भरें।</p><button type="button" data-reset-retailer="${esc(r.user_id)}">अस्थायी Login password बनाएँ</button></details><p data-result role="status"></p>`;card.querySelector('[data-review]').value=r.status;
  if(r.proof_path)card.querySelector('[data-proof]').onclick=async()=>{const result=await db.storage.from('retailer-documents').createSignedUrl(r.proof_path,300);if(result.error){card.querySelector('[data-result]').textContent='फोटो नहीं खुली। फिर कोशिश करें।';return;}const img=document.createElement('img');img.src=result.data.signedUrl;img.alt='दुकान की पहचान के लिए भेजी गई फोटो';card.querySelector('[data-proof-host]').replaceChildren(img)};
  const deleteProof=card.querySelector('[data-delete-proof]');if(deleteProof)deleteProof.onclick=async()=>{if(working||!confirm(r.shop_name+' की photo / visiting card, वैकल्पिक GST entry और review note हमेशा के लिए हटाएँ? इसे वापस नहीं लाया जा सकेगा। नाम, मोबाइल, पता और approved account बने रहेंगे।'))return;working=true;deleteProof.disabled=true;try{const {data,error}=await db.functions.invoke('kgn-retailers',{body:{action:'deleteProof',user_id:r.user_id,confirm:true}});if(error||!data?.deleted)throw Error();await load();note('✓ Photo storage से हटा दी गई। ग्राहक का account और संपर्क विवरण सुरक्षित हैं।');}catch{card.querySelector('[data-result]').textContent='Photo हटाने की प्रक्रिया पूरी नहीं हुई। Refresh करके दोबारा कोशिश करें।';}finally{working=false;deleteProof.disabled=false}};
  card.querySelector('[data-save-retailer]').onclick=async()=>{if(working)return;working=true;const button=card.querySelector('[data-save-retailer]');button.disabled=true;try{const next=card.querySelector('[data-review]').value;const {error}=await db.from('kgn_retailers').update({status:next,review_note:card.querySelector('[data-note]').value.trim(),reviewed_at:new Date().toISOString(),reviewed_by:sessionUser.id}).eq('user_id',r.user_id);if(error)throw error;await load();note('✓ Account status save हुआ। दुकानदार Refresh करके स्थिति देख सकता है।');}catch{card.querySelector('[data-result]').textContent='Status save नहीं हुआ। फिर कोशिश करें।';}finally{working=false;button.disabled=false}};
@@ -18,7 +87,7 @@ async function savePublic(copyOriginal=false){if(working||!publicProduct)return;
  for(const blob of blobs){const path='products/'+imageId()+'.jpg';const result=await db.storage.from('public-catalogue').upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'3600'});if(result.error)throw result.error;uploaded.push(path);paths.push(path)}
  const result=await db.from('products').update({public_image_paths:paths,updated_at:new Date().toISOString()}).eq('id',publicProduct);if(result.error)throw result.error;saved=true;publicPaths=paths;newFiles=[];$('kgnPublicPhotoFiles').value='';$('kgnPublicPhotoConsent').checked=false;$('kgnPublicPhotoNote').textContent='✓ बिना भाव वाली public photos save हो गईं।';await loadAdmin();
  }catch{if(!saved&&uploaded.length)await db.storage.from('public-catalogue').remove(uploaded);$('kgnPublicPhotoNote').textContent=saved?'Photos save हो गईं; सूची के लिए Refresh करें।':'Public photos save नहीं हुईं। फिर कोशिश करें।';}finally{working=false;showPublic()}}
-function install(){const host=$('kgnAdminRetailers');if(host)host.append(panel);else $('productList').closest('.panel').after(panel);$('photoPreview').after(photos);$('kgnRetailerReload').onclick=load;$('kgnPublicPhotoFiles').onchange=e=>{newFiles=Array.from(e.target.files||[]);showPublic()};$('kgnPublicPhotoSave').onclick=()=>savePublic(false);$('kgnPublicPhotoCopy').onclick=()=>savePublic(true);const loadOld=window.loadAdmin;window.loadAdmin=async function(...args){await loadOld(...args);await load()};const openOld=window.openEditor;window.openEditor=function(id){openOld(id);publicProduct=editId;publicPaths=[...(products.find(p=>p.id===id)?.public_image_paths||[])];newFiles=[];$('kgnPublicPhotoFiles').value='';$('kgnPublicPhotoConsent').checked=false;$('kgnPublicPhotoNote').textContent='';showPublic()};setTimeout(load,1200);}
+function install(){const host=$('kgnAdminRetailers');if(host)host.append(panel);else $('productList').closest('.panel').after(panel);$('photoPreview').after(photos);$('kgnRetailerReload').onclick=load;installPhoneSearch();$('kgnPublicPhotoFiles').onchange=e=>{newFiles=Array.from(e.target.files||[]);showPublic()};$('kgnPublicPhotoSave').onclick=()=>savePublic(false);$('kgnPublicPhotoCopy').onclick=()=>savePublic(true);const loadOld=window.loadAdmin;window.loadAdmin=async function(...args){await loadOld(...args);await load()};const openOld=window.openEditor;window.openEditor=function(id){openOld(id);publicProduct=editId;publicPaths=[...(products.find(p=>p.id===id)?.public_image_paths||[])];newFiles=[];$('kgnPublicPhotoFiles').value='';$('kgnPublicPhotoConsent').checked=false;$('kgnPublicPhotoNote').textContent='';showPublic()};setTimeout(load,1200);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
  
