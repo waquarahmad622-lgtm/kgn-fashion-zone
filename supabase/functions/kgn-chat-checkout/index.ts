@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
-import { checkoutKey, confirmationCode, hex, listVariants, phoneNumber, pricedSelection, selectionFrom, signingKey, signQuote, verifyQuote } from './checkout.ts';
+import { checkoutKey, confirmationCode, hex, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, verifyQuote } from './checkout.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -10,7 +10,10 @@ const privacy = 'https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/order-pr
 const blocked = 'थोक भाव और ऑर्डर मंज़ूर दुकानदारों के लिए हैं। अपने रजिस्टर WhatsApp नंबर से संदेश भेजें। दुकान की मंज़ूरी के लिए हमारी टीम से बात करें।';
 const temporary = 'ऑर्डर की जानकारी अभी नहीं मिल सकी। थोड़ी देर बाद दोबारा कोशिश करें।';
 const refresh = 'भाव, स्टॉक या पिछला चयन बदल गया है। डिज़ाइन, साइज़ और बंडल दोबारा चुनें।';
-const rupees = (amount: number) => `₹${(amount / 100).toFixed(2)}`;
+function approvedRetailers(phone: string) {
+  return db.from('kgn_retailers').select('user_id,contact_name,address,city')
+    .eq('phone', phone).eq('status', 'approved').limit(2);
+}
 
 function reply(state: string, message: string, fields: Record<string, unknown> = {}, status = 200) {
   return Response.json({ state, message, quote_token: '', payment_url: '', order_id: '', ...fields }, {
@@ -59,12 +62,15 @@ Deno.serve(async request => {
     if (action === 'sizes' || action === 'variants') {
       const sku = body.sku;
       if (typeof sku !== 'string' || !/^[A-Z0-9-]{1,30}$/.test(sku)) return reply('invalid', refresh, { data: [] });
-      const { data: product, error } = await db.from('products')
-        .select('id,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
-        .eq('sku', sku).eq('published', true).maybeSingle();
-      if (error) return reply('unavailable', temporary, {}, 503);
+      const [{ data: product, error }, eligible] = await Promise.all([
+        db.from('products').select('id,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
+          .eq('sku', sku).eq('published', true).maybeSingle(),
+        action === 'variants' ? approvedRetailers(phone) : null,
+      ]);
+      if (error || eligible?.error) return reply('unavailable', temporary, { data: [] }, 503);
       if (!product) return reply('invalid', refresh, { data: [] });
-      const options = listVariants(sku, product, typeof body.size === 'string' ? body.size : undefined);
+      const showRates = eligible?.data?.length === 1;
+      const options = listVariants(sku, product, typeof body.size === 'string' ? body.size : undefined, showRates);
       const data = action === 'sizes'
         ? product.size_options.filter((size: string) => options.some(item => item.id.startsWith(`${sku}_${size}_`)))
           .map((size: string) => ({ id: size, name: `साइज़ ${size}` }))
@@ -73,7 +79,7 @@ Deno.serve(async request => {
     }
 
     const [eligible, commerce] = await Promise.all([
-      db.from('kgn_retailers').select('user_id,contact_name,address,city').eq('phone', phone).eq('status', 'approved').limit(2),
+      approvedRetailers(phone),
       db.from('kgn_commerce_settings').select('policy_version,orders_enabled,online_enabled,direct_checkout_enabled,phone_verification_required').eq('id', 1).single(),
     ]);
     if (eligible.error || commerce.error) return reply('unavailable', temporary, {}, 503);
