@@ -54,5 +54,44 @@ async function saveProduct(e){
 async function archiveProduct(){if(!editId||busy)return;if(!confirm('यह प्रोडक्ट ग्राहकों से हट जाएगा। जारी रखें?'))return;setBusy(true);try{const {error}=await db.from('products').update({published:false,updated_at:new Date().toISOString()}).eq('id',editId);if(error)throw error;status('Product archived (unpublished).','ok');setBusy(false);closeEditor();await loadAdmin()}catch(err){status(err.message||'Archive failed','error')}finally{setBusy(false)}}
 async function saveSettings(){if(busy)return;setBusy(true);try{const {error}=await db.from('store_settings').update({festive_enabled:$('festiveEnabled').checked,updated_at:new Date().toISOString()}).eq('id',1);if(error)throw error;status('✓ Seasonal banner setting updated for all customers.','ok')}catch(err){status(err.message||'Settings failed','error')}finally{setBusy(false)}}
 async function doLogin(e){e.preventDefault();if(busy)return;setBusy(true);try{const email=$('email').value.trim();const password=$('password').value;const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw Error('Login failed. Check credentials.');const user=data.user;if(!(await checkOwner(user))){await db.auth.signOut();throw Error('यह account Admin allowlist में नहीं है।')}sessionUser=user;showAdmin();status('✓ Authorized cloud admin login.','ok');await loadAdmin()}catch(err){status(err.message||'Login failed','error');showLogin()}finally{setBusy(false)}}
-async function boot(){if(!configured){status('Setup required: cloud-config.js में Supabase URL और publishable key भरें।','error');showLogin();$('loginBtn').disabled=true;return}if(!window.supabase?.createClient){status('Supabase library नहीं मिली। Internet के साथ HTTPS पर पेज खोलें।','error');showLogin();$('loginBtn').disabled=true;return}db=window.supabase.createClient(config.url,config.publishableKey,{auth:{storage:window.sessionStorage,storageKey:'kgn-admin-session',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});$('loginForm').addEventListener('submit',doLogin);$('logoutBtn').onclick=async()=>{await db.auth.signOut();sessionUser=null;showLogin();status('Logged out.','ok')};$('newBtn').onclick=()=>openEditor();$('cancelBtn').onclick=closeEditor;$('productForm').addEventListener('submit',saveProduct);$('archiveBtn').onclick=archiveProduct;$('saveSettings').onclick=saveSettings;$('photo').onchange=e=>{addPhotos(e.target.files);e.target.value=''};try{const {data,error}=await db.auth.getUser();if(error||!data?.user){showLogin();status('Owner के email/password से login करें।');return}if(!(await checkOwner(data.user))){await db.auth.signOut();showLogin();status('यह account Admin allowlist में नहीं है।','error');return}sessionUser=data.user;showAdmin();status('✓ Authorized cloud admin login.','ok');await loadAdmin()}catch(err){showLogin();status('Connection failed: '+(err.message||'Check setup'),'error')}}
+
+function setupWhatsAppCatalogAccess() {
+  const parent = $('saveSettings').parentElement;
+  const sec = document.createElement('div');
+  sec.className = 'panel';
+  const title = document.createElement('h2');
+  title.textContent = 'WhatsApp कैटलॉग';
+  const info = document.createElement('p');
+  info.textContent = 'इस एडमिन खाते से 7905275441 को 15 मिनट के लिए लिस्टिंग दिखाने या हटाने की अनुमति दें।';
+  const enable = document.createElement('button');
+  enable.type = 'button';
+  enable.className = 'primary';
+  enable.textContent = 'WhatsApp कैटलॉग चालू करें';
+  const revoke = document.createElement('button');
+  revoke.type = 'button';
+  revoke.textContent = 'अनुमति बंद करें';
+
+  async function setAccess(open) {
+    enable.disabled = revoke.disabled = true;
+    try {
+      const { data, error } = await db.rpc(open ? 'kgn_open_whatsapp_catalog_access' : 'kgn_close_whatsapp_catalog_access');
+      if (error) throw error;
+      info.textContent = open
+        ? 'अनुमति ' + new Date(data).toLocaleTimeString('hi-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) +
+          ' तक चालू है। 7905275441 से दुकान के WhatsApp पर KGN LISTING भेजें।'
+        : 'WhatsApp कैटलॉग की अनुमति बंद हो गई।';
+    } catch {
+      info.textContent = 'अनुमति बदलने में दिक्कत हुई। अपने एडमिन लॉगिन की जाँच करें।';
+    } finally {
+      enable.disabled = revoke.disabled = false;
+    }
+  }
+
+  enable.onclick = () => setAccess(true);
+  revoke.onclick = () => setAccess(false);
+  sec.append(title, info, enable, revoke);
+  parent.after(sec);
+}
+
+async function boot(){if(!configured){status('Setup required: cloud-config.js में Supabase URL और publishable key भरें।','error');showLogin();$('loginBtn').disabled=true;return}if(!window.supabase?.createClient){status('Supabase library नहीं मिली। Internet के साथ HTTPS पर पेज खोलें।','error');showLogin();$('loginBtn').disabled=true;return}db=window.supabase.createClient(config.url,config.publishableKey,{auth:{storage:window.sessionStorage,storageKey:'kgn-admin-session',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});$('loginForm').addEventListener('submit',doLogin);$('logoutBtn').onclick=async()=>{await db.auth.signOut();sessionUser=null;showLogin();status('Logged out.','ok')};$('newBtn').onclick=()=>openEditor();$('cancelBtn').onclick=closeEditor;$('productForm').addEventListener('submit',saveProduct);$('archiveBtn').onclick=archiveProduct;$('saveSettings').onclick=saveSettings;setupWhatsAppCatalogAccess();$('photo').onchange=e=>{addPhotos(e.target.files);e.target.value=''};try{const {data,error}=await db.auth.getUser();if(error||!data?.user){showLogin();status('Owner के email/password से login करें।');return}if(!(await checkOwner(data.user))){await db.auth.signOut();showLogin();status('यह account Admin allowlist में नहीं है।','error');return}sessionUser=data.user;showAdmin();status('✓ Authorized cloud admin login.','ok');await loadAdmin()}catch(err){showLogin();status('Connection failed: '+(err.message||'Check setup'),'error')}}
 window.addEventListener('DOMContentLoaded',()=>boot().catch(e=>{console.error(e);status('Setup error.','error');showLogin()}));
