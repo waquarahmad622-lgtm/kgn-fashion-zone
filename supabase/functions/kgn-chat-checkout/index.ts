@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
-import { addListing } from './catalog-add.ts';
+import { addListing, manageListing } from './catalog-add.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -37,11 +37,10 @@ function allowedPaymentURL(raw: unknown) {
   } catch { return ''; }
 }
 
-async function applyCatalogVisibility(request: Request, phone: string) {
-  if (phone !== '7905275441') return reply('catalog_admin', 'यह विकल्प इस नंबर के लिए उपलब्ध नहीं है।', {}, 403);
-  const command = (request.headers.get('x-kgn-catalog-command') || '').trim();
+async function applyCatalogVisibility(command: string, phone: string) {
+  if (phone !== '7905275441') return 'यह विकल्प इस नंबर के लिए उपलब्ध नहीं है।';
   const parts = /^(DIKHAO|HATAO) +([a-z0-9][a-z0-9 ._-]{0,39})$/i.exec(command);
-  if (!parts) return reply('catalog_admin', 'डिज़ाइन दिखाने के लिए DIKHAO और हटाने के लिए HATAO के बाद सही SKU लिखें।');
+  if (!parts) return 'डिज़ाइन दिखाने के लिए DIKHAO और हटाने के लिए HATAO के बाद सही SKU लिखें।';
   const sku = parts[2];
   const { data, error } = await db.rpc('kgn_apply_whatsapp_catalog_visibility', {
     p_phone: phone, p_sku: sku, p_published: parts[1].toUpperCase() === 'DIKHAO',
@@ -50,33 +49,38 @@ async function applyCatalogVisibility(request: Request, phone: string) {
     locked: 'एडमिन पैनल में लॉगिन करके WhatsApp कैटलॉग की 15 मिनट की अनुमति चालू करें।',
     missing: 'इस SKU का प्रोडक्ट नहीं मिला। एडमिन पैनल में SKU जाँचें।',
     duplicate: 'यह SKU एक से ज़्यादा प्रोडक्ट में है। एडमिन पैनल में अलग SKU दें।',
-    photo_required: 'लिस्टिंग दिखाने से पहले प्रोडक्ट की फ़ोटो एडमिन पैनल में जोड़ें।',
+    photo_required: 'लिस्टिंग दिखाने से पहले KGN ADD से कम से कम एक Original फ़ोटो जोड़ें।',
     listed: `${sku} अब K.G.N. ऐप और WhatsApp कैटलॉग में दिखेगा।`,
     hidden: `${sku} को K.G.N. ऐप और WhatsApp कैटलॉग से हटा दिया गया है।`,
   };
-  return reply('catalog_admin', error ? temporary : (messages[data as string] || temporary));
+  return error ? temporary : (messages[data as string] || temporary);
 }
 
 Deno.serve(async request => {
   if (request.method !== 'POST') return reply('unavailable', temporary, {}, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
   if (!/^[0-9a-f]{64}$/.test(secret)) return reply('unauthorized', temporary, {}, 403);
-  if (Number(request.headers.get('content-length')) > 4096) return reply('invalid', refresh, {}, 413);
+  const action = request.headers.get('x-kgn-whatsapp-action');
+  const adminAction = action === 'catalog_admin' || action === 'catalog_add';
+  const bodyLimit = adminAction ? 12288 : 4096;
+  if (Number(request.headers.get('content-length')) > bodyLimit) return reply('invalid', refresh, {}, 413);
 
   try {
     const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
     const { data: bot, error: botError } = await db.from('kgn_whatsapp_pay_bot').select('id').eq('id', true).eq('key_digest', digest).maybeSingle();
     if (botError || !bot) return reply('unauthorized', temporary, {}, 403);
     const raw = await request.text();
-    if (raw.length > 4096) return reply('invalid', refresh, {}, 413);
+    if (raw.length > bodyLimit) return reply('invalid', refresh, {}, 413);
     let body;
     try { body = JSON.parse(raw); } catch { return reply('invalid', refresh, {}, 400); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply('invalid', refresh, {}, 400);
     // Botbiz passes its own contact identity in a separate header. Free-text input only lives in the body.
     const phone = phoneNumber(request.headers.get('x-kgn-whatsapp-sender'));
     if (!phone) return reply('approval_required', blocked);
-    const action = request.headers.get('x-kgn-whatsapp-action');
-    if (action === 'catalog_admin') return await applyCatalogVisibility(request, phone);
+    if (action === 'catalog_admin') {
+      const details = body.details || request.headers.get('x-kgn-catalog-command');
+      return reply('catalog_admin', await manageListing(db, phone, details, command => applyCatalogVisibility(command, phone)));
+    }
     if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
 
     if (action === 'catalog') {
