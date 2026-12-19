@@ -36,6 +36,15 @@ const integer = (value: unknown, min: number, max: number): value is number =>
 export type Selection = { sku: string; size: string; pack: number; pieces: number; bundles: number; pin: string };
 type Quote = Selection & { subtotal: number; expires: number; nonce: string };
 
+export function piecesForPack(size: string, pack: number) {
+  if (sixOnly.has(size)) return pack === 6 ? [6] : [];
+  if (fiveOnly.has(size)) return pack === 5 ? [5] : [];
+  if (threeOrSix.has(size) || letterSizes.has(size)) {
+    return pack === 6 ? [3, 6] : pack === 3 || (pack === 4 && letterSizes.has(size)) ? [pack] : [];
+  }
+  return [pack];
+}
+
 export function phoneNumber(value: unknown) {
   return typeof value === 'string' ? /^\+?91([6-9][0-9]{9})$/.exec(value)?.[1] : undefined;
 }
@@ -52,11 +61,7 @@ export function pricedSelection(product: Product, selection: Selection) {
   const { size, pack, pieces, bundles } = selection;
   if (product.unit !== 'piece' || !product.size_options.includes(size) || !product.pack_options.includes(pack) ||
       !integer(pack, 3, 6) || !integer(pieces, 3, 6) || !integer(bundles, 1, 999)) return;
-  const options = sixOnly.has(size) ? (pack === 6 ? [6] : [])
-    : fiveOnly.has(size) ? (pack === 5 ? [5] : [])
-    : threeOrSix.has(size) || letterSizes.has(size) ? (pack === 6 ? [3, 6] : pack === 3 || (pack === 4 && letterSizes.has(size)) ? [pack] : [])
-    : [pack];
-  if (!options.includes(pieces)) return;
+  if (!piecesForPack(size, pack).includes(pieces)) return;
   const rate = product.size_rates?.[size];
   const ratePaise = Math.round(rate * 100);
   const quantity = pieces * bundles;
