@@ -53,12 +53,17 @@ export function pricedSelection(product: Product, selection: Selection) {
   return { ratePaise, quantity, subtotal };
 }
 
-export function listVariants(sku: string, product: Product, size?: string) {
+export const rupees = (amount: number) => `₹${(amount / 100).toFixed(2)}`;
+
+export function listVariants(sku: string, product: Product, size?: string, showRates = false) {
   return product.size_options.filter(option => !size || option === size).flatMap(option =>
     product.pack_options.flatMap(pack => [3, 4, 5, 6].flatMap(pieces => {
       const selection = { sku, size: option, pack, pieces, bundles: 1, pin: '' };
-      if (!pricedSelection(product, selection)) return [];
-      return [{ id: `${sku}_${option}_${pack}_${pieces}`, name: `साइज़ ${option} · ${pieces} पीस`, description: `${pack} पीस की क्षमता वाला बंडल` }];
+      const price = pricedSelection(product, selection);
+      if (!price) return [];
+      const bundle = `${pack} पीस की क्षमता वाला बंडल`;
+      const description = showRates ? `${rupees(price.ratePaise)} प्रति पीस · ${bundle}` : bundle;
+      return [{ id: `${sku}_${option}_${pack}_${pieces}`, name: `साइज़ ${option} · ${pieces} पीस`, description }];
     })),
   );
 }
