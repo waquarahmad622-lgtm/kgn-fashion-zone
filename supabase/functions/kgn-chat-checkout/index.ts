@@ -36,6 +36,26 @@ function allowedPaymentURL(raw: unknown) {
   } catch { return ''; }
 }
 
+async function applyCatalogVisibility(request: Request, phone: string) {
+  if (phone !== '7905275441') return reply('catalog_admin', 'यह विकल्प इस नंबर के लिए उपलब्ध नहीं है।', {}, 403);
+  const command = (request.headers.get('x-kgn-catalog-command') || '').trim();
+  const parts = /^(DIKHAO|HATAO) +([a-z0-9][a-z0-9 ._-]{0,39})$/i.exec(command);
+  if (!parts) return reply('catalog_admin', 'डिज़ाइन दिखाने के लिए DIKHAO और हटाने के लिए HATAO के बाद सही SKU लिखें।');
+  const sku = parts[2];
+  const { data, error } = await db.rpc('kgn_apply_whatsapp_catalog_visibility', {
+    p_phone: phone, p_sku: sku, p_published: parts[1].toUpperCase() === 'DIKHAO',
+  });
+  const messages: Record<string, string> = {
+    locked: 'एडमिन पैनल में लॉगिन करके WhatsApp कैटलॉग की 15 मिनट की अनुमति चालू करें।',
+    missing: 'इस SKU का प्रोडक्ट नहीं मिला। एडमिन पैनल में SKU जाँचें।',
+    duplicate: 'यह SKU एक से ज़्यादा प्रोडक्ट में है। एडमिन पैनल में अलग SKU दें।',
+    photo_required: 'लिस्टिंग दिखाने से पहले प्रोडक्ट की फ़ोटो एडमिन पैनल में जोड़ें।',
+    listed: `${sku} अब K.G.N. ऐप और WhatsApp कैटलॉग में दिखेगा।`,
+    hidden: `${sku} को K.G.N. ऐप और WhatsApp कैटलॉग से हटा दिया गया है।`,
+  };
+  return reply('catalog_admin', error ? temporary : (messages[data as string] || temporary));
+}
+
 Deno.serve(async request => {
   if (request.method !== 'POST') return reply('unavailable', temporary, {}, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -55,6 +75,7 @@ Deno.serve(async request => {
     const phone = phoneNumber(request.headers.get('x-kgn-whatsapp-sender'));
     if (!phone) return reply('approval_required', blocked);
     const action = request.headers.get('x-kgn-whatsapp-action');
+    if (action === 'catalog_admin') return await applyCatalogVisibility(request, phone);
 
     if (action === 'catalog') {
       const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
