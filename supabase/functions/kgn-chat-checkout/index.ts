@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
-import { addListing, manageListing } from './catalog-add.ts';
+import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -61,7 +61,7 @@ Deno.serve(async request => {
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
   if (!/^[0-9a-f]{64}$/.test(secret)) return reply('unauthorized', temporary, {}, 403);
   const action = request.headers.get('x-kgn-whatsapp-action');
-  const adminAction = action === 'catalog_admin' || action === 'catalog_add';
+  const adminAction = action === 'catalog_admin' || action === 'catalog_add' || action === 'catalog_admin_menu';
   const bodyLimit = adminAction ? 12288 : 4096;
   if (Number(request.headers.get('content-length')) > bodyLimit) return reply('invalid', refresh, {}, 413);
 
@@ -80,6 +80,9 @@ Deno.serve(async request => {
     if (action === 'catalog_admin') {
       const details = body.details || request.headers.get('x-kgn-catalog-command');
       return reply('catalog_admin', await manageListing(db, phone, details, command => applyCatalogVisibility(command, phone)));
+    }
+    if (action === 'catalog_admin_menu') {
+      return reply('catalog_admin', await manageAdminMenu(db, phone, body, command => applyCatalogVisibility(command, phone)));
     }
     if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
 
