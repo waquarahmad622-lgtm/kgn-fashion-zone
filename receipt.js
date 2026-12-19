@@ -31,7 +31,7 @@
   }
 
   function showReceipt(order) {
-    byId('orderId').textContent = order.id;
+    byId('orderId').textContent = order.order_number ?? order.id;
     byId('paidAt').textContent = paidDate.format(new Date(order.paid_at));
     const lines = order.items.map(item => {
       const row = document.createElement('tr');

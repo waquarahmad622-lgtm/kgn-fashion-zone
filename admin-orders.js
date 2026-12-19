@@ -3,7 +3,7 @@
 const historyPageSize=20,summaryPageSize=200;
 let rows=[],groups=[],working=false,activeKey='',activePage=0,historyRequest=0,groupRequest=0;
 let orderSettingsAvailable=false;
-const ui=document.createElement('section');ui.id='kgnOrdersPanel';ui.className='panel';ui.innerHTML='<div class="bar"><h2>Orders · Payment · Tracking</h2><button type="button" class="ghost" id="kgnReloadOrders">Refresh</button></div><p id="kgnOrderAdminMessage" role="status"></p><button type="button" class="ghost" id="kgnCheckPaymentSetup">Razorpay setup जाँचें</button><p id="kgnPaymentSetupMessage" role="status" aria-live="polite" class="foot">Keys और payment mode जाँचें। इससे कोई payment या order नहीं बनता।</p><details><summary>Order settings</summary><p>Online payment के लिए merchant account और webhook setup पहले पूरा करें। COD केवल तभी चालू करें जब आपकी delivery service इसे स्वीकार करती हो।</p><label><input id="kgnOrdersEnabled" type="checkbox"> Customer checkout चालू करें</label><label><input id="kgnOnlineEnabled" type="checkbox"> Online payment (verified merchant account)</label><label><input id="kgnCodEnabled" type="checkbox"> Cash on delivery</label><label><input id="kgnRetentionEnabled" type="checkbox"> Delivered / cancelled orders को एक साल बाद अपने-आप हटाएँ</label><p>Delivery के दिन से एक साल बाद अगली daily सफाई में order और उसकी timeline हटेंगे। Cancelled order के लिए cancellation की तारीख लागू होगी। Open orders और refund/dispute के लिए रोके गए orders नहीं हटेंगे। सीमित payment reference व inventory हिसाब अलग बने रहेंगे।</p><p>Checkout में customer name, phone और address private database में सेव होते हैं। <a href="./order-privacy.html" target="_blank" rel="noopener">Order privacy notice पढ़ें</a>। इसे स्वीकार करके ही orders चालू करें।</p><button type="button" id="kgnSaveOrderSettings" class="primary">Save order settings</button></details><label for="kgnOrderSearch">ग्राहक या ऑर्डर खोजें</label><input id="kgnOrderSearch" type="search" autocomplete="off" placeholder="नाम, मोबाइल या ऑर्डर ID" maxlength="100"><p id="kgnOrderSearchResult" class="foot" role="status"></p><div id="kgnOrdersList"></div>';
+const ui=document.createElement('section');ui.id='kgnOrdersPanel';ui.className='panel';ui.innerHTML='<div class="bar"><h2>Orders · Payment · Tracking</h2><button type="button" class="ghost" id="kgnReloadOrders">Refresh</button></div><p id="kgnOrderAdminMessage" role="status"></p><button type="button" class="ghost" id="kgnCheckPaymentSetup">Razorpay setup जाँचें</button><p id="kgnPaymentSetupMessage" role="status" aria-live="polite" class="foot">Keys और payment mode जाँचें। इससे कोई payment या order नहीं बनता।</p><details><summary>Order settings</summary><p>Online payment के लिए merchant account और webhook setup पहले पूरा करें। COD केवल तभी चालू करें जब आपकी delivery service इसे स्वीकार करती हो।</p><label><input id="kgnOrdersEnabled" type="checkbox"> Customer checkout चालू करें</label><label><input id="kgnOnlineEnabled" type="checkbox"> Online payment (verified merchant account)</label><label><input id="kgnCodEnabled" type="checkbox"> Cash on delivery</label><label><input id="kgnRetentionEnabled" type="checkbox"> Delivered / cancelled orders को एक साल बाद अपने-आप हटाएँ</label><p>Delivery के दिन से एक साल बाद अगली daily सफाई में order और उसकी timeline हटेंगे। Cancelled order के लिए cancellation की तारीख लागू होगी। Open orders और refund/dispute के लिए रोके गए orders नहीं हटेंगे। सीमित payment reference व inventory हिसाब अलग बने रहेंगे।</p><p>Checkout में customer name, phone और address private database में सेव होते हैं। <a href="./order-privacy.html" target="_blank" rel="noopener">Order privacy notice पढ़ें</a>। इसे स्वीकार करके ही orders चालू करें।</p><button type="button" id="kgnSaveOrderSettings" class="primary">Save order settings</button></details><label for="kgnOrderSearch">ग्राहक या ऑर्डर खोजें</label><input id="kgnOrderSearch" type="search" autocomplete="off" placeholder="नाम, मोबाइल या ऑर्डर नंबर" maxlength="100"><p id="kgnOrderSearchResult" class="foot" role="status"></p><div id="kgnOrdersList"></div>';
 function note(s,error=false){$('kgnOrderAdminMessage').textContent=s;$('kgnOrderAdminMessage').className=error?'status error':'foot'}
 function onlinePaymentPending(order) {
   return order.payment_method === 'online' && order.payment_status !== 'paid';
@@ -70,7 +70,7 @@ function renderOrders(host, entries, matchedId) {
       onlinePaymentPending(order) && !gatewayPending;
 
     card.innerHTML = `<summary>${esc(order.buyer_name)} · ₹${total} · ${esc(orderSummaryStatus(order))}</summary>
-      <p>Order: ${esc(order.id)}<br>${esc(new Date(order.created_at).toLocaleString())}</p>
+      <p>Order: ${esc(order.order_number ?? order.id)}<br>${esc(new Date(order.created_at).toLocaleString())}</p>
       <p>Payment: <strong>${esc(order.payment_method)} · ${esc(order.payment_status)}</strong><br>
       Items subtotal: ₹${order.subtotal_paise/100} · Delivery charge: ${shipping}</p>
       ${phoneMatch ? '<p class="foot">पुराना ऑर्डर · इसी मोबाइल नंबर से मिला</p>' : ''}
@@ -103,7 +103,7 @@ function renderOrders(host, entries, matchedId) {
     const copyDelivery = card.querySelector('[data-delivery]');
     if (copyDelivery) copyDelivery.onclick = async () => {
       const phone = order.delivery_phone || order.phone;
-      const detail = [order.buyer_name,order.address,order.city+' '+order.pincode,'Mobile: +91 '+phone,'Order: '+order.id].join('\n');
+      const detail = [order.buyer_name,order.address,order.city+' '+order.pincode,'Mobile: +91 '+phone,'Order: '+(order.order_number ?? order.id)].join('\n');
       try {
         await navigator.clipboard.writeText(detail);
         note('Delivery address और mobile number कॉपी हो गए।');
@@ -113,8 +113,8 @@ function renderOrders(host, entries, matchedId) {
     };
   }
 }
-const orderSummaryColumns = 'id,retailer_user_id,phone_user_id,buyer_name,phone,delivery_phone,created_at';
-const orderDetailColumns = 'id,buyer_name,address,city,pincode,phone,delivery_phone,phone_verified_at,items,subtotal_paise,shipping_paise,status,checkout_mode,checkout_expires_at,payment_method,payment_status,payment_link_id,payment_link_state,delivery_payment,courier,awb,tracking_url,created_at,closed_at,retention_hold,whatsapp_delivery_pending';
+const orderSummaryColumns = 'id,order_number,retailer_user_id,phone_user_id,buyer_name,phone,delivery_phone,created_at';
+const orderDetailColumns = 'id,order_number,buyer_name,address,city,pincode,phone,delivery_phone,phone_verified_at,items,subtotal_paise,shipping_paise,status,checkout_mode,checkout_expires_at,payment_method,payment_status,payment_link_id,payment_link_state,delivery_payment,courier,awb,tracking_url,created_at,closed_at,retention_hold,whatsapp_delivery_pending';
 let activeSlot = null;
 
 function searchText(value) {
@@ -159,8 +159,8 @@ function groupCustomerOrders(orders, retailers) {
       });
     }
     const group = customers.get(key);
-    group.orders.push({id: order.id, phoneMatch: Boolean(phoneMatch)});
-    group.searchTerms.push(order.buyer_name, order.phone, phoneKey(order.delivery_phone), order.id);
+    group.orders.push({id: order.id, orderNumber: order.order_number, phoneMatch: Boolean(phoneMatch)});
+    group.searchTerms.push(order.buyer_name, order.phone, phoneKey(order.delivery_phone), order.order_number, order.id);
   }
   for (const group of customers.values()) group.searchTerms = group.searchTerms.map(searchText);
   return Array.from(customers.values());
@@ -257,6 +257,8 @@ async function openHistory(group, card, slot, page = 0) {
 
 function matchingOrder(group) {
   const query = searchText($('kgnOrderSearch').value);
+  const numberedOrder = group.orders.find(order => order.orderNumber != null && String(order.orderNumber) === query);
+  if (numberedOrder) return numberedOrder;
   if (/^[0-9a-f-]{6,36}$/.test(query)) return group.orders.find(order => order.id.includes(query));
 }
 

@@ -91,7 +91,8 @@
       const title = w.status[order.status] || w.title;
       add(card, 'h4', title);
       add(card, 'p', format.format(new Date(order.created_at)));
-      const id = add(card, 'bdi', order.id);
+      const reference = order.order_number ?? order.id;
+      const id = add(card, 'bdi', reference);
       id.style.overflowWrap = 'anywhere';
       if (order.status !== 'cancelled' || order.payment_status === 'paid') {
         add(card, 'p', order.payment_status === 'paid' ? w.paid : w.unpaid);
@@ -102,7 +103,7 @@
       if (tracking) link(actions, w.track, tracking, true);
       if (order.receipt_available) link(actions, w.receipt, './receipt.html?order=' + encodeURIComponent(order.id));
       const help = new URL('https://wa.me/917388111630');
-      help.searchParams.set('text', w.message + ' ' + order.id);
+      help.searchParams.set('text', w.message + ' ' + reference);
       link(actions, w.help, help.href, true);
     }
     results.append(fragment);
