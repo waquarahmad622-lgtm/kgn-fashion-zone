@@ -6,7 +6,6 @@ const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 const key = signingKey(serviceKey);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const privacy = 'https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/order-privacy.html';
 const blocked = 'थोक भाव और ऑर्डर मंज़ूर दुकानदारों के लिए हैं। अपने रजिस्टर WhatsApp नंबर से संदेश भेजें। दुकान की मंज़ूरी के लिए हमारी टीम से बात करें।';
 const temporary = 'ऑर्डर की जानकारी अभी नहीं मिल सकी। थोड़ी देर बाद दोबारा कोशिश करें।';
 const refresh = 'भाव, स्टॉक या पिछला चयन बदल गया है। डिज़ाइन, साइज़ और बंडल दोबारा चुनें।';
@@ -135,7 +134,7 @@ Deno.serve(async request => {
       const price = product && pricedSelection(product, selection);
       if (!product || !price) return reply('invalid', refresh);
       const quoteToken = await signQuote(await key, shopper, policy, selection, price.subtotal, now);
-      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\nऑर्डर गोपनीयता सूचना ${privacy}\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
+      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
     }
 
     // The existing checkout owns stock reservation, repricing, deduplication and payment reconciliation.
