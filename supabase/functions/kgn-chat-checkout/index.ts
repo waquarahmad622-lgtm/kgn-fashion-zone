@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
+import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -17,7 +18,7 @@ function approvedRetailers(phone: string) {
 
 function findPublishedProduct(productKey: string) {
   const id = listingProductId(productKey);
-  return db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
+  return db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty,public_image_paths')
     .eq('published', true)
     .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
 }
@@ -85,6 +86,28 @@ Deno.serve(async request => {
       return reply('catalog_admin', await manageAdminMenu(db, phone, body, command => applyCatalogVisibility(command, phone)));
     }
     if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
+
+    if (action === 'catalog_card') {
+      const sku = body.sku;
+      if (!validProductKey(sku)) return reply('catalog_notice', refresh);
+      const [{ data: product, error }, eligibility] = await Promise.all([
+        findPublishedProduct(sku), approvedRetailers(phone),
+      ]);
+      if (error || eligibility.error) return reply('catalog_notice', temporary);
+      if (!product) return reply('catalog_notice', refresh);
+      const approved = eligibility.data.length === 1;
+      const { caption, cover } = catalogueCard(product, approved);
+      const canOrder = approved && listVariants(sku, product).length > 0;
+      const state = canOrder ? 'catalog_approved' : approved ? 'catalog_notice' : 'catalog_registration';
+      const hint = canOrder ? 'साइज़ और पीस चुनकर WhatsApp पर ऑर्डर दें।'
+        : approved ? 'इस डिज़ाइन के WhatsApp ऑर्डर के लिए हमारी टीम से बात करें।'
+        : 'थोक भाव और ऑर्डर की सुविधा के लिए अपनी दुकान का रजिस्ट्रेशन करें। मंज़ूरी के बाद रजिस्टर WhatsApp नंबर से लौटें।';
+      const key = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
+      const publicUrl = cover ? db.storage.from('public-catalogue').getPublicUrl(cover).data.publicUrl : '';
+      if (body.preview === true) return reply(state, caption + '\n\n' + hint, { has_photo: !!cover, sender_configured: !!key });
+      const sent = await sendCataloguePhoto(key, phone, publicUrl, caption);
+      return reply(state, sent ? hint : caption + '\n\n' + hint);
+    }
 
     if (action === 'catalog') {
       const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
