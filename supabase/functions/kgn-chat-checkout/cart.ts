@@ -79,16 +79,17 @@ export function basketSummary(bill: NonNullable<ReturnType<typeof resolveRows>>)
   return [...rows,'कुल '+bill.quantity+' पीस · '+rupees(bill.subtotal)].join('\n');
 }
 
-export function basketOptions(sku: string, product: Product, basket: Basket|undefined, chooser: unknown) {
+export function basketOptions(sku: string, product: Product | undefined, basket: Basket|undefined, chooser: unknown) {
   const number = typeof chooser==='string' ? /^cart:page:([1-9]\d?)$/.exec(chooser)?.[1] : undefined;
-  const all = listVariants(sku,product,undefined,true).filter((row, i, rows) => {
+  const variants = product ? listVariants(sku,product,undefined,true) : [];
+  const all = variants.filter((row, i, rows) => {
     const parsed = rowFromVariant(sku,row.id);
     return !!parsed && rows.findIndex(other=>{
       const candidate = rowFromVariant(sku,other.id);
       return candidate?.size===parsed.size && candidate?.pieces===parsed.pieces;
     }) === i;
   });
-  const perPage = 6;
+  const perPage = basket ? 5 : 6;
   const offset = Math.min(Number(number ?? '0'), Math.max(0, Math.ceil(all.length/perPage)-1))*perPage;
   const options = all.slice(offset,offset+perPage);
   if (all.length>perPage) {
@@ -98,9 +99,58 @@ export function basketOptions(sku: string, product: Product, basket: Basket|unde
   options.push({id:'cart:designs',name:'और डिज़ाइन जोड़ें',description:'कैटलॉग में लौटें और कार्ट में दूसरा डिज़ाइन जोड़ें'});
   if (basket?.rows.length) {
     options.push({id:'cart:bill',name:'एक साथ बिल देखें',description:'सभी चुने साइज़ की समीक्षा करें'});
+    options.push({id:'cart:remove',name:'आइटम हटाएँ',description:'कार्ट से कोई एक डिज़ाइन और साइज़ हटाएँ'});
     options.push({id:'cart:clear',name:'कार्ट खाली करें',description:'इसी डिज़ाइन से फिर शुरू करें'});
   }
   return options;
+}
+
+export function basketRemovalPage(choice: unknown) {
+  if (choice === 'cart:remove') return 0;
+  if (typeof choice === 'string') {
+    const page = /^cart:remove-page:(\d{1,2})$/.exec(choice)?.[1];
+    if (page) return Number(page);
+  }
+}
+
+function removalChoice(row: Row) {
+  return 'cart:remove:' + row.sku + ':' + row.size;
+}
+
+export function basketRemovalOptions(
+  basket: Basket,
+  products: Map<string, Pick<Product, 'sku' | 'name_hi' | 'name_en'>>,
+  page: number,
+) {
+  const pageSize = 8;
+  const lastPage = Math.ceil(basket.rows.length / pageSize) - 1;
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * pageSize;
+  const choices = basket.rows.slice(start, start + pageSize).map(row => {
+    const product = products.get(row.sku);
+    const name = product?.name_hi || product?.name_en || product?.sku || 'पुराना डिज़ाइन';
+    const description = [product?.sku, name, row.pieces + ' पीस'].filter(Boolean).join(' · ');
+    return {
+      id: removalChoice(row),
+      name: [...('साइज़ ' + row.size)].slice(0, 24).join(''),
+      description: [...description].slice(0, 72).join(''),
+    };
+  });
+  if (lastPage > 0) {
+    const next = currentPage < lastPage ? currentPage + 1 : 0;
+    choices.push({
+      id: 'cart:remove-page:' + next,
+      name: next ? 'और आइटम देखें' : 'पहले आइटम देखें',
+      description: 'कार्ट में दूसरे चुने आइटम देखें',
+    });
+  }
+  choices.push({ id: 'cart:back', name: 'कार्ट में लौटें', description: 'अपने चुने आइटम रखें' });
+  return choices;
+}
+
+export function basketWithoutRow(basket: Basket, choice: string) {
+  const rows = basket.rows.filter(row => removalChoice(row) !== choice);
+  if (rows.length !== basket.rows.length) return rows;
 }
 
 export function deliveryInput(raw: unknown) {

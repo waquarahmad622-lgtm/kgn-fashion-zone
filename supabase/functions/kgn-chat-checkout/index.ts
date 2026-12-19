@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
-import { basketOptions, basketSummary, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
+import { basketOptions, basketRemovalOptions, basketRemovalPage, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -24,8 +24,12 @@ function findPublishedProduct(productKey: string) {
     .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
 }
 
+function cartProductIds(rows: Row[]) {
+  return [...new Set(rows.map(row => listingProductId(row.sku)).filter((id): id is string => !!id))];
+}
+
 async function priceCart(rows: Row[]) {
-  const ids = [...new Set(rows.map(row=>listingProductId(row.sku)).filter((id): id is string=>!!id))];
+  const ids = cartProductIds(rows);
   if (!ids.length) return;
   const {data,error}=await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
     .eq('published',true).in('id',ids);
@@ -209,8 +213,6 @@ Deno.serve(async request => {
     if (action==='cart_options' || action==='cart_add') {
       const sku=body.sku;
       if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
-      const {data:product,error}=await findPublishedProduct(sku);
-      if (error||!product) return reply('invalid',refresh,{data:[]});
       let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
       if (cart) {
         const usedToken=await checkoutKey(await key,shopper,cart);
@@ -220,20 +222,47 @@ Deno.serve(async request => {
         if (used.error) return reply('unavailable',temporary,{data:[]});
         if (used.data) cart=undefined;
       }
-      if (action==='cart_options') return reply('cart_options','',{data:basketOptions(sku,product,cart,body.choice)});
+      const removalPage = basketRemovalPage(body.choice);
+      if (action==='cart_options') {
+        if (cart && removalPage !== undefined) {
+          const { data } = await db.from('products').select('id,sku,name_hi,name_en').in('id', cartProductIds(cart.rows));
+          const products = new Map((data ?? []).map(product => [listingProductKey(product.id), product]));
+          return reply('cart_options', '', {data: basketRemovalOptions(cart, products, removalPage)});
+        }
+        const {data:product,error}=await findPublishedProduct(sku);
+        if (error || (!product && !cart)) return reply('invalid',refresh,{data:[]});
+        return reply('cart_options','',{data:basketOptions(sku,product ?? undefined,cart,body.choice)});
+      }
 
       const token=cart?body.cart:'';
-      const prompt='और साइज़ चुनें, «और डिज़ाइन जोड़ें» दबाएँ या «एक साथ बिल देखें»।';
+      const prompt='और साइज़ या डिज़ाइन जोड़ें, कोई आइटम हटाएँ या एक साथ बिल देखें।';
+      if (removalPage !== undefined) {
+        return cart
+          ? reply('cart_open', 'नीचे का मेन्यू खोलकर वह आइटम और साइज़ चुनें जिसे आप हटाना चाहते हैं।', {cart_token: token})
+          : reply('cart_open', 'कार्ट खाली है। साइज़ और पीस चुनें।', {cart_token: 'cleared'});
+      }
+      if (typeof body.choice === 'string' && body.choice.startsWith('cart:remove:')) {
+        const rows = cart && basketWithoutRow(cart, body.choice);
+        if (!rows) {
+          return reply('cart_open', cart ? 'यह आइटम अब कार्ट में नहीं है।' : 'कार्ट खाली है। साइज़ और पीस चुनें।',
+            {cart_token: token || 'cleared'});
+        }
+        if (!rows.length) return reply('cart_open', 'आख़िरी आइटम हट गया। कार्ट अब खाली है।', {cart_token: 'cleared'});
+        const bill = await priceCart(rows);
+        const summary = bill ? basketSummary(bill) : 'बाकी आइटम कार्ट में हैं। उनमें से कुछ की उपलब्धता बदल गई है।';
+        const updated = await issueBasket(await key, shopper, policy, rows, now);
+        return reply('cart_open', 'चुना हुआ आइटम हट गया।\n\n' + summary + '\n\n' + prompt, {cart_token: updated});
+      }
       if (body.choice==='cart:clear') return reply('cart_open','कार्ट खाली है। फिर से साइज़ और पीस चुनें।',{cart_token:'cleared'});
       if (body.choice==='cart:designs') return reply('cart_designs','अगला डिज़ाइन चुनें।',{cart_token:token});
-      if (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice)) {
+      if (body.choice === 'cart:back' || (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice))) {
         const current = cart ? await priceCart(cart.rows) : undefined;
         return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:token});
       }
       if (body.choice==='cart:bill') {
         if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});
         const bill=await priceCart(cart.rows);
-        if (!bill) return reply('cart_open','कार्ट के चुने पीस अभी उपलब्ध नहीं हैं। कार्ट खाली करके फिर विकल्प चुनें।',{cart_token:token});
+        if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
         const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
         const lines=bill.lines.map(row=>row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
         return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
@@ -242,6 +271,8 @@ Deno.serve(async request => {
       }
       const row=rowFromVariant(sku,body.choice);
       if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
+      const {data:product,error}=await findPublishedProduct(sku);
+      if (error || !product) return reply('cart_open',refresh,{cart_token:token});
       row.sku=listingProductKey(product.id);
       const sameSize=(r:Row)=>r.sku===row.sku&&r.size===row.size;
       const rows=[...(cart?.rows??[]).filter(r=>!sameSize(r)),row].sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size));
