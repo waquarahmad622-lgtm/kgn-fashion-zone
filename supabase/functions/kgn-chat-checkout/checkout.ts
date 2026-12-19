@@ -118,7 +118,7 @@ export async function verifyQuote(key: CryptoKey, shopper: string, policy: strin
   return { sku, size, pack: Number(pack), pieces: Number(pieces), bundles: Number(bundles), pin, subtotal, expires, nonce };
 }
 
-export async function checkoutKey(key: CryptoKey, shopper: string, quote: Quote) {
+export async function checkoutKey(key: CryptoKey, shopper: string, quote: Pick<Quote,'nonce'>) {
   const signature = await crypto.subtle.sign('HMAC', key, utf8.encode(`kgn-wa-checkout\n${shopper}\n${quote.nonce}`));
   return hex(new Uint8Array(signature));
 }

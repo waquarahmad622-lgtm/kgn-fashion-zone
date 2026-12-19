@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
+import { basketOptions, basketSummary, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -21,6 +22,15 @@ function findPublishedProduct(productKey: string) {
   return db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty,public_image_paths')
     .eq('published', true)
     .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
+}
+
+async function priceCart(rows: Row[]) {
+  const ids = [...new Set(rows.map(row=>listingProductId(row.sku)).filter((id): id is string=>!!id))];
+  if (!ids.length) return;
+  const {data,error}=await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
+    .eq('published',true).in('id',ids);
+  if (error) return;
+  return resolveRows(new Map(data.map(product=>[listingProductKey(product.id),product])),rows);
 }
 
 function reply(state: string, message: string, fields: Record<string, unknown> = {}, status = 200) {
@@ -160,6 +170,27 @@ Deno.serve(async request => {
     if (eligible.error || commerce.error) return reply('unavailable', temporary, {}, 503);
     if (eligible.data.length !== 1) return reply('approval_required', blocked);
     const retailer = eligible.data[0];
+    if (action === 'delivery_status') {
+      const {data,error} = await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
+        .eq('phone',phone).eq('status','confirmed').eq('payment_status','paid')
+        .eq('whatsapp_delivery_pending',true).limit(1);
+      if (error) return reply('unavailable',temporary,{},503);
+      if (data.length) return reply('delivery_ready','');
+      return reply('delivery_pending','इस नंबर पर पूरा डिलीवरी पता बाकी वाला भुगतान अभी नहीं मिला। भुगतान की पुष्टि मिलने पर «डिलीवरी पता» फिर भेजें।');
+    }
+    if (action === 'delivery_submit') {
+      const delivery = deliveryInput(body.details);
+      const example = 'मोबाइल | पूरा पता | शहर | पिन भेजें। उदाहरण: 7900000000 | दुकान 12, खान मार्केट, बरदहिया बाज़ार | खलीलाबाद | 272175।';
+      if (!delivery) return reply('delivery_retry', 'जानकारी सही क्रम में भेजें। ' + example);
+      const {data, error} = await db.rpc('kgn_set_whatsapp_delivery', {
+        p_retailer:retailer.user_id,p_sender:phone,p_order_suffix:delivery.suffix,p_address:delivery.address,
+        p_city:delivery.city,p_pin:delivery.pin,p_delivery_phone:delivery.phone,
+      });
+      if (error) return reply('delivery_retry', temporary);
+      if (data?.status==='delivery_saved') return reply('delivery_saved','ऑर्डर '+data.order+' का डिलीवरी पता और मोबाइल नंबर सेव हो गए।');
+      if (data?.status==='choose_order') return reply('delivery_retry','एक से ज़्यादा भुगतान किए हुए ऑर्डर हैं। रसीद में दिया ऑर्डर कोड पहले लिखें। ऑर्डर कोड | '+example);
+      return reply('delivery_pending','इस नंबर पर डिलीवरी पता बाकी वाला भुगतान अभी दर्ज नहीं मिला। भुगतान की पुष्टि आने पर «डिलीवरी पता» भेजें।');
+    }
     const config = commerce.data;
     if (!config.orders_enabled || !config.online_enabled || !config.direct_checkout_enabled || config.phone_verification_required) {
       return reply('unavailable', 'चैट में ऑनलाइन ऑर्डर अभी उपलब्ध नहीं है। हमारी टीम से बात करें।');
@@ -175,13 +206,60 @@ Deno.serve(async request => {
     const shopper = `${retailer.user_id}:${phone}:${addressDigest}`;
     const policy = config.policy_version;
     const now = Math.floor(Date.now() / 1000);
-    const quote = action === 'confirm' && typeof body.confirmation === 'string' && typeof body.quote_token === 'string' &&
-      body.confirmation.trim().toUpperCase() === confirmationCode(body.quote_token)
-      ? await verifyQuote(await key, shopper, policy, body.quote_token, now) : undefined;
-    const selection = action === 'quote' ? selectionFrom(body.variant, body.delivery) : quote;
-    if (!selection) return reply('invalid', refresh);
+    if (action==='cart_options' || action==='cart_add') {
+      const sku=body.sku;
+      if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
+      const {data:product,error}=await findPublishedProduct(sku);
+      if (error||!product) return reply('invalid',refresh,{data:[]});
+      let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
+      if (cart) {
+        const usedToken=await checkoutKey(await key,shopper,cart);
+        const digest=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(usedToken))));
+        const used=await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
+          .eq('tracking_hash','\\x'+digest).maybeSingle();
+        if (used.error) return reply('unavailable',temporary,{data:[]});
+        if (used.data) cart=undefined;
+      }
+      if (action==='cart_options') return reply('cart_options','',{data:basketOptions(sku,product,cart,body.choice)});
 
-    if (!quote) {
+      const token=cart?body.cart:'';
+      const prompt='और साइज़ चुनें, «और डिज़ाइन जोड़ें» दबाएँ या «एक साथ बिल देखें»।';
+      if (body.choice==='cart:clear') return reply('cart_open','कार्ट खाली है। फिर से साइज़ और पीस चुनें।',{cart_token:'cleared'});
+      if (body.choice==='cart:designs') return reply('cart_designs','अगला डिज़ाइन चुनें।',{cart_token:token});
+      if (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice)) {
+        const current = cart ? await priceCart(cart.rows) : undefined;
+        return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:token});
+      }
+      if (body.choice==='cart:bill') {
+        if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});
+        const bill=await priceCart(cart.rows);
+        if (!bill) return reply('cart_open','कार्ट के चुने पीस अभी उपलब्ध नहीं हैं। कार्ट खाली करके फिर विकल्प चुनें।',{cart_token:token});
+        const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
+        const lines=bill.lines.map(row=>row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
+        return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
+          '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
+          '\nऑर्डर की पुष्टि के लिए 10 मिनट के भीतर यही कोड भेजें: '+confirmationCode(billToken)].join('\n'),{quote_token:billToken,cart_token:token});
+      }
+      const row=rowFromVariant(sku,body.choice);
+      if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
+      row.sku=listingProductKey(product.id);
+      const sameSize=(r:Row)=>r.sku===row.sku&&r.size===row.size;
+      const rows=[...(cart?.rows??[]).filter(r=>!sameSize(r)),row].sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size));
+      const bill=await priceCart(rows);
+      if (!bill) return reply('cart_open','चुना माल अभी उपलब्ध नहीं है या कार्ट की सीमा पूरी हो गई है। दूसरा विकल्प चुनें।',{cart_token:token});
+      const same=cart?.rows.some(r=>sameSize(r)&&r.pack===row.pack&&r.pieces===row.pieces);
+      return reply('cart_open',basketSummary(bill)+'\n\n'+prompt,
+        {cart_token:same?token:await issueBasket(await key,shopper,policy,rows,now)});
+    }
+
+    const confirmed = action === 'confirm' && typeof body.confirmation === 'string' && typeof body.quote_token === 'string' &&
+      body.confirmation.trim().toUpperCase() === confirmationCode(body.quote_token);
+    const multi = confirmed ? await readBasket(await key,shopper,policy,body.quote_token,now,'bill') : undefined;
+    const quote = confirmed && !multi ? await verifyQuote(await key, shopper, policy, body.quote_token, now) : undefined;
+    const selection = action === 'quote' ? selectionFrom(body.variant, body.delivery) : quote;
+    if (!selection && !multi) return reply('invalid', refresh);
+
+    if (selection && !quote && !multi) {
       const { data: product, error: productError } = await findPublishedProduct(selection.sku);
       if (productError) return reply('unavailable', temporary, {}, 503);
       const price = product && pricedSelection(product, selection);
@@ -191,25 +269,39 @@ Deno.serve(async request => {
     }
 
     // The existing checkout owns stock reservation, repricing, deduplication and payment reconciliation.
-    const privateToken = await checkoutKey(await key, shopper, quote);
+    const order = multi ?? quote;
+    const subtotal = order?.subtotal;
+    if (!order || !subtotal) return reply('invalid',refresh);
+    const privateToken = await checkoutKey(await key, shopper, order);
     const trackingHash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(privateToken))));
     const { data: existing, error: existingError } = await db.from('kgn_orders').select('id')
       .eq('tracking_hash', `\\x${trackingHash}`).eq('retailer_user_id', retailer.user_id).eq('phone', phone)
-      .eq('subtotal_paise', quote.subtotal).maybeSingle();
+      .eq('subtotal_paise', subtotal).maybeSingle();
     if (existingError) return reply('unavailable', temporary, {}, 503);
     let orderId = existing?.id;
     if (!orderId) {
-      const { data: product, error: productError } = await findPublishedProduct(selection.sku);
-      if (productError) return reply('unavailable', temporary, {}, 503);
-      if (!product) return reply('invalid', refresh);
-      const { data: order, error: orderError } = await db.rpc('kgn_prepare_retailer_checkout', {
-        p_buyer: { name: buyerName, phone, address, city, pincode: selection.pin },
-        p_lines: [{ id: product.id, size: selection.size, pack: selection.pack, pieces: selection.pieces, bundles: selection.bundles }],
-        p_token: privateToken, p_policy: policy, p_expected_subtotal: quote.subtotal,
-        p_phone_user: null, p_retailer: retailer.user_id,
-      });
+      let lines;
+      if (multi) {
+        const cartBill=await priceCart(multi.rows);
+        if (!cartBill || cartBill.subtotal!==subtotal) return reply('invalid',refresh);
+        lines=cartBill.lines.map(({name,rate,...line})=>line);
+      } else if (selection) {
+        const {data:product,error:productError}=await findPublishedProduct(selection.sku);
+        if (productError) return reply('unavailable',temporary,{},503);
+        if (!product) return reply('invalid',refresh);
+        lines=[{id:product.id,size:selection.size,pack:selection.pack,pieces:selection.pieces,bundles:selection.bundles}];
+      } else return reply('invalid',refresh);
+      const params = {
+        p_lines: lines,
+        p_token: privateToken, p_policy: policy, p_expected_subtotal: subtotal,
+        p_retailer: retailer.user_id,
+      };
+      const buyer = { name:buyerName,phone,address,city };
+      const { data: prepared, error: orderError } = multi
+        ? await db.rpc('kgn_prepare_whatsapp_cart', {...params, p_buyer:buyer})
+        : await db.rpc('kgn_prepare_retailer_checkout', {...params, p_buyer:{...buyer,pincode:selection?.pin}, p_phone_user:null});
       if (orderError) return reply('invalid', refresh);
-      orderId = order?.id;
+      orderId = prepared?.id;
     }
     if (typeof orderId !== 'string' || !uuid.test(orderId)) return reply('invalid', refresh);
 
@@ -224,9 +316,10 @@ Deno.serve(async request => {
     }).catch(() => null);
     const payment = response?.ok ? await response.json().catch(() => null) : null;
     if (payment?.id === orderId && payment.paid) return reply('paid', `ऑर्डर ${orderId.slice(-8)} का भुगतान दर्ज है।`, { order_id: orderId });
-    const link = payment?.id === orderId && payment.amount === quote.subtotal ? allowedPaymentURL(payment.url) : '';
+    const link = payment?.id === orderId && payment.amount === subtotal ? allowedPaymentURL(payment.url) : '';
     if (!link) return reply('payment_pending', `ऑर्डर ${orderId.slice(-8)} दर्ज है। भुगतान लिंक के लिए इसी ऑर्डर पर फिर कोशिश करें या टीम से बात करें।`, { order_id: orderId });
-    return reply('payment_ready', `ऑर्डर ${orderId.slice(-8)} · देय ${rupees(quote.subtotal)}। डिलीवरी शुल्क कूरियर को अलग दें।`, { order_id: orderId, payment_url: link });
+    return reply('payment_ready', 'ऑर्डर '+orderId.slice(-8)+' · देय '+rupees(subtotal)+
+      '। डिलीवरी शुल्क कूरियर को अलग दें।'+(multi?'\n\nभुगतान के बाद नीचे «डिलीवरी पता दें» दबाएँ।':''), { order_id: orderId, payment_url: link });
   } catch {
     return reply('unavailable', temporary, {}, 503);
   }
