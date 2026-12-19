@@ -1,48 +1,10 @@
 import { decode, encode } from 'npm:jpeg-js@0.4.4';
-import { listVariants } from './checkout.ts';
+import { PNG } from 'npm:pngjs@7.0.0';
+import { Buffer } from 'node:buffer';
 
-const owner = '7905275441';
 const photoHost = 'botbiz.sfo3.cdn.digitaloceanspaces.com';
-const buckets = ['product-photos', 'public-catalogue'] as const;
 const inputLimit = 5 * 1024 * 1024;
 const outputLimit = 2 * 1024 * 1024;
-const categories = new Set(['ladies', 'gents', 'kids']);
-const sizes = new Set(['0-0','16-18','20-20','20-24','26-30','32-34','32-36','38-40','32-32',
-  '20-30','22-32','28-32','32-40','34-36','S','M','L','XL','XXL','XXXL','4XL']);
-const allowedPacks = new Set([3, 4, 5, 6]);
-const accessMessage = 'एडमिन पैनल में WhatsApp कैटलॉग की 15 मिनट की अनुमति चालू करें।';
-const invalidDetails = 'जानकारी जाँचें और फिर KGN ADD भेजें। फ़ॉर्मेट: SKU | kids | प्रोडक्ट का नाम | 20-24=245,32-34=260 | 3,6 | 24';
-const invalidPhoto = 'फ़ोटो सेव नहीं हो सकी। फिर KGN ADD भेजें और WhatsApp में JPG फ़ोटो के रूप में भेजें।';
-const temporary = 'प्रोडक्ट सेव होने की पुष्टि नहीं मिली। SKU कैटलॉग में जाँचें और फिर ज़रूरत हो तो दोबारा कोशिश करें।';
-
-export function listingDetails(value: unknown) {
-  if (typeof value !== 'string' || value.length > 800) return;
-  const fields = value.trim().split('|').map(field => field.trim());
-  if (fields.length !== 6) return;
-  const [key, group, name, prices, bundle, stock] = fields;
-  const sku = key.toUpperCase(), category = group.toLowerCase();
-  if (!/^[A-Z0-9][A-Z0-9-]{0,39}$/.test(sku) || !categories.has(category) ||
-      !name || name.length > 100 || /[\r\n<>]/.test(name) || !/^(?:0|[1-9]\d{0,7})$/.test(stock)) return;
-  const stock_qty = Number(stock);
-  if (stock_qty > 10_000_000 || !/^[3-6](?:\s*,\s*[3-6]){0,3}$/.test(bundle)) return;
-  const pack_options = bundle.split(',').map(Number).sort((a, b) => a - b);
-  if (pack_options.some(pack => !allowedPacks.has(pack)) || new Set(pack_options).size !== pack_options.length) return;
-
-  const size_rates: Record<string, number> = {};
-  for (const pair of prices.split(',')) {
-    const match = /^([A-Za-z0-9-]{1,20})\s*=\s*(\d{1,6}(?:\.\d{1,2})?)$/.exec(pair.trim());
-    if (!match) return;
-    const [, rawSize, rawPrice] = match;
-    const size = rawSize.toUpperCase(), price = Number(rawPrice);
-    if (!sizes.has(size) || price <= 0 || Object.hasOwn(size_rates, size)) return;
-    size_rates[size] = price;
-  }
-  const size_options = Object.keys(size_rates);
-  const product = { id: '', name_hi: name, name_en: name, unit: 'piece', size_options, size_rates, pack_options, stock_qty: Math.max(6, stock_qty) };
-  const variants = listVariants(sku, product);
-  if (!size_options.every(size => variants.some(item => item.id.startsWith(`${sku}_${size}_`)))) return;
-  return { sku, category, name, size_options, pack_options, size_rates, stock_qty };
-}
 
 export function botbizPhotoURL(value: unknown): URL | undefined {
   if (typeof value === 'string' && value.trim().startsWith('{')) {
@@ -56,14 +18,14 @@ export function botbizPhotoURL(value: unknown): URL | undefined {
   try {
     const url = new URL(value.trim());
     if (url.protocol !== 'https:' || url.hostname !== photoHost || url.port || url.username || url.password ||
-        !/^\/uploads\/[a-z0-9._/-]+\.jpe?g$/i.test(url.pathname)) return;
+        !/^\/uploads\/[a-z0-9._/-]+\.(?:jpe?g|png)$/i.test(url.pathname)) return;
     return url;
   } catch {
     return;
   }
 }
 
-async function cleanJpeg(url: URL) {
+export async function cleanJpeg(url: URL) {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
   const stream = response.body;
   if (!response.ok || !stream || Number(response.headers.get('content-length')) > inputLimit) {
@@ -90,8 +52,7 @@ async function cleanJpeg(url: URL) {
     photo.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  if (photo[0] !== 0xff || photo[1] !== 0xd8 || photo[2] !== 0xff) throw Error('Invalid JPEG');
-  const original = decode(photo, { useTArray: true, tolerantDecoding: false, maxResolutionInMP: 16, maxMemoryUsageInMB: 112 });
+  const original = decodePhoto(photo);
   const scale = Math.min(1, 1600 / Math.max(original.width, original.height));
   const width = Math.max(1, Math.round(original.width * scale));
   const height = Math.max(1, Math.round(original.height * scale));
@@ -111,57 +72,225 @@ async function cleanJpeg(url: URL) {
   return jpeg;
 }
 
+function decodePhoto(photo: Uint8Array) {
+  if (photo[0] === 0xff && photo[1] === 0xd8 && photo[2] === 0xff) {
+    return decode(photo, { useTArray: true, tolerantDecoding: false, maxResolutionInMP: 16, maxMemoryUsageInMB: 112 });
+  }
+  const bytes = Buffer.from(photo);
+  if (photo.length < 33 || !bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
+      bytes.toString('ascii',12,16) !== 'IHDR' || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 12_000_000) {
+    throw Error('Invalid PNG or JPEG');
+  }
+  const png = PNG.sync.read(bytes);
+  // The app flattens transparency onto white before saving JPEGs.
+  for (let offset = 0; offset < png.data.length; offset += 4) {
+    const opacity = png.data[offset+3] / 255;
+    if (opacity === 1) continue;
+    for (let channel = 0; channel < 3; channel++) {
+      png.data[offset+channel] = Math.round(png.data[offset+channel] * opacity + 255 * (1 - opacity));
+    }
+    png.data[offset+3] = 255;
+  }
+  return png;
+}
+
+const owner = '7905275441';
+const originalBucket = 'product-photos';
+const publicBucket = 'public-catalogue';
+const sizes = new Set(['0-0','16-18','20-20','20-24','26-30','32-34','32-36','38-40','32-32',
+  '20-30','22-32','28-32','32-40','34-36','S','M','L','XL','XXL','XXXL','4XL']);
+const categories = new Set(['ladies','gents','kids']);
+const units = new Set(['piece','set','dozen']);
+const skuPattern = /^[A-Z0-9][A-Z0-9 ._-]{0,39}$/;
+const moneyPattern = /^\d{1,8}(?:\.\d{1,2})?$/;
+const locked = 'एडमिन पैनल में WhatsApp कैटलॉग की 15 मिनट की अनुमति चालू करें।';
+const temporary = 'सेव की पुष्टि नहीं मिली। दोबारा भेजने से पहले SKU की स्थिति जाँचें।';
+const syntax = 'NEW | SKU | kids | हिन्दी नाम | English name | اردو نام | हिन्दी विवरण | English description | اردو تفصیل | 20-24=245/280,32-34=260 | 3,6 | piece | new,featured';
+const rules = 'भाव का क्रम Selling/Actual है। Actual, विवरण और टैग खाली छोड़ सकते हैं, उनके | रखें। कैटेगरी ladies/gents/kids और यूनिट piece/set/dozen है।';
+const guide = 'KGN ADD से NEW या PHOTO | SKU | ORIGINAL भेजें और फ़ोटो लगाएँ। सार्वजनिक फ़ोटो के लिए PHOTO | SKU | PUBLIC | YES लिखें। YES का मतलब आपने जाँच लिया है कि उसमें भाव नहीं है।\nKGN LISTING से NEW/EDIT, STATUS SKU, COVER SKU 2, REMOVE SKU ORIGINAL 2, COPY SKU 1 YES, STOCK SKU 24, DIKHAO SKU या HATAO SKU भेजें। NEW ड्राफ़्ट बनाता है।';
+
 type Store = ReturnType<typeof import('npm:@supabase/supabase-js@2.117.2').createClient>;
-export async function addListing(db: Store, phone: string, input: { details?: unknown; photo?: unknown }) {
+type Item = {
+  id: string; updated_at: string; published: boolean; image_paths: string[];
+  public_image_paths: string[]; name_hi: string; name_en: string; name_ur: string;
+  stock_qty: number | null; is_new: boolean; is_featured: boolean;
+};
+type Result = { status: string; item?: Item; balance?: number };
+type Input = { details?: unknown; photo?: unknown };
+
+function message(value: unknown) {
+  return typeof value === 'string' && value.length <= 1900 ? value.trim() : '';
+}
+
+export function listingDetails(value: unknown) {
+  const [kind, rawSku, group, name_hi, name_en, name_ur, desc_hi, desc_en, desc_ur, prices, pack, unit, tags, ...rest] =
+    message(value).split('|').map(part => part.trim());
+  const action = kind?.toLowerCase(), sku = rawSku?.toUpperCase(), category = group?.toLowerCase(), rateUnit = unit?.toLowerCase();
+  if ((action !== 'new' && action !== 'edit') || !skuPattern.test(sku || '') || !categories.has(category) ||
+      !units.has(rateUnit) || tags === undefined || rest.length) return;
+  if ([name_hi, name_en, name_ur].some(name => !name || [...name].length > 100 || /[\r\n<>]/.test(name)) ||
+      [desc_hi, desc_en, desc_ur].some(desc => [...desc].length > 300 || /[<>]/.test(desc))) return;
+  if (!/^[3-6](?:\s*,\s*[3-6]){0,3}$/.test(pack)) return;
+  const pack_options = pack.split(',').map(Number).sort((a, b) => a - b);
+  if (new Set(pack_options).size !== pack_options.length) return;
+  const flags = tags.toLowerCase().split(',').map(tag => tag.trim()).filter(Boolean);
+  if (flags.some(flag => flag !== 'new' && flag !== 'featured')) return;
+
+  const size_rates: Record<string, number> = {};
+  const size_original_rates: Record<string, number> = {};
+  for (const part of prices.split(',')) {
+    const [rawSize, selling, actual, extra] = part.trim().split(/[=/]/).map(field => field.trim());
+    const size = rawSize.toUpperCase();
+    const price = Number(selling);
+    if (!sizes.has(size) || Object.hasOwn(size_rates, size) || extra !== undefined ||
+        !moneyPattern.test(selling || '') || price <= 0 || price > 99999999) return;
+    size_rates[size] = price;
+    if (actual) {
+      const original = Number(actual);
+      if (!moneyPattern.test(actual) || original < price || original > 99999999) return;
+      size_original_rates[size] = original;
+    }
+  }
+  return { action, sku, row: { category, name_hi, name_en, name_ur, desc_hi, desc_en, desc_ur,
+    unit: rateUnit, size_options: Object.keys(size_rates), pack_options, size_rates, size_original_rates,
+    rate: Math.min(...Object.values(size_rates)), is_new: flags.includes('new'), is_featured: flags.includes('featured'),
+  } };
+}
+
+async function callDraft(db: Store, sku: string, action: string, data: object): Promise<Result> {
+  const result = await db.rpc('kgn_whatsapp_catalog_draft', { p_phone: owner, p_sku: sku, p_action: action, p_data: data });
+  if (result.error) return { status: action === 'stock' && (result.error.code === '22023' || result.error.code === '23514') ? 'stock_rejected' : 'unknown' };
+  return result.data ?? { status: 'unknown' };
+}
+
+function outcome(result: Result, sku: string) {
+  switch (result.status) {
+    case 'draft_saved': return sku + ' का ड्राफ़्ट सेव है। फ़ोटो जोड़ने के लिए KGN ADD भेजें। जाँच के बाद KGN LISTING में DIKHAO ' + sku + ' भेजें।';
+    case 'edited': return sku + ' की जानकारी सेव हो गई।';
+    case 'photos_saved': return sku + ' की फ़ोटो सेव हो गईं। लिस्टिंग की स्थिति देखने के लिए KGN LISTING में STATUS ' + sku + ' भेजें।';
+    case 'stock_saved': return sku + ' का शुरुआती स्टॉक Inventory में दर्ज हो गया। कुल ' + result.balance + '।';
+    case 'stock_rejected': return 'स्टॉक पहले से दर्ज है या मात्रा सही नहीं है। बदलाव के लिए ऐप का Inventory खोलें।';
+    case 'duplicate': return sku + ' एक नया SKU होना चाहिए। मौजूदा SKU बदलने के लिए EDIT इस्तेमाल करें।';
+    case 'missing': return sku + ' कैटलॉग में नहीं मिला।';
+    case 'photo_required': return 'Publish करने के लिए कम से कम एक असली फ़ोटो रखें। हटाने से पहले HATAO इस्तेमाल करें।';
+    case 'stale': return 'इस लिस्टिंग में अभी बदलाव हुआ है। STATUS देखकर फिर कोशिश करें।';
+    case 'locked': return locked;
+    case 'invalid': return 'जानकारी जाँचें और फिर भेजें। उदाहरण\n' + syntax + '\n' + rules;
+    default: return temporary;
+  }
+}
+
+async function checkAccess(db: Store, phone: string) {
   if (phone !== owner) return 'यह विकल्प इस नंबर के लिए उपलब्ध नहीं है।';
   const permit = await db.rpc('kgn_can_add_whatsapp_catalog_product', { p_phone: phone });
-  if (permit.error) return temporary;
-  if (permit.data !== true) return accessMessage;
-
-  const details = listingDetails(input.details), url = botbizPhotoURL(input.photo);
-  if (!details) return invalidDetails;
-  if (!url) return invalidPhoto;
-  const duplicate = `SKU ${details.sku} पहले से है। नया SKU चुनें।`;
-  const known = await db.from('products').select('id').ilike('sku', details.sku).limit(1);
-  if (known.error) return temporary;
-  if (known.data.length) return duplicate;
-
-  let image: Uint8Array;
-  try { image = await cleanJpeg(url); } catch { return invalidPhoto; }
-
-  const id = crypto.randomUUID();
-  const path = `products/${id}.jpg`;
-  const remove = () => Promise.allSettled(buckets.map(bucket => db.storage.from(bucket).remove([path])));
-  try {
-    const uploads = await Promise.allSettled(buckets.map(bucket => db.storage.from(bucket).upload(path, image, {
-      contentType: 'image/jpeg', cacheControl: '3600', upsert: false,
-    })));
-    if (uploads.some(item => item.status !== 'fulfilled' || item.value.error)) {
-      await remove();
-      return invalidPhoto;
-    }
-  } catch {
-    await remove();
-    return invalidPhoto;
-  }
-
-  const created = `SKU ${details.sku} की लिस्टिंग K.G.N. ऐप और WhatsApp कैटलॉग में जुड़ गई।`;
-  const save = await Promise.resolve(db.rpc('kgn_add_whatsapp_catalog_product', {
-    p_phone: phone, p_id: id, p_details: details, p_photo: path,
-  })).catch(() => ({ data: null, error: true }));
-  if (save.data === 'created') return created;
-  if (!save.error) {
-    await remove();
-    if (save.data === 'duplicate') return duplicate;
-    if (save.data === 'locked') return accessMessage;
-    return temporary;
-  }
-  // The write may have committed before a transport error. Preserve photos
-  // unless the result can be checked with certainty.
-  const live = await db.from('products').select('id').eq('id', id).eq('image_path', path).maybeSingle();
-  if (live.data) return created;
-  if (!live.error && typeof save.error === 'object' && save.error !== null && 'code' in save.error && typeof save.error.code === 'string' && /^[A-Z0-9]{5}$/.test(save.error.code)) {
-    await remove();
-  }
-  return temporary;
+  return permit.error ? temporary : permit.data === true ? '' : locked;
 }
+
+function photoList(item: Item) {
+  return {
+    original: [...item.image_paths],
+    public: [...item.public_image_paths],
+    expected: item.updated_at,
+  };
+}
+
+async function storePhoto(
+  db: Store, sku: string, bucket: string, data: Uint8Array, save: (path: string) => Promise<Result>,
+) {
+  const path = 'products/' + crypto.randomUUID() + '.jpg';
+  const storage = db.storage.from(bucket);
+  const upload = await storage.upload(path, data, { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
+  if (upload.error) return 'फ़ोटो क्लाउड में सेव नहीं हो सकी। फिर कोशिश करें।';
+  const result = await save(path).catch(() => ({ status: 'unknown' }));
+  if (['draft_saved','photos_saved'].includes(result.status)) return outcome(result,sku);
+  // A lost response may have happened after saving. Never delete an image then.
+  if (result.status !== 'unknown') await storage.remove([path]).catch(() => {});
+  return outcome(result,sku);
+}
+
+export async function addListing(db: Store, phone: string, input: Input) {
+  const denial = await checkAccess(db,phone);
+  if (denial) return denial;
+  const command = message(input.details);
+  const fields = command.split('|').map(part => part.trim().toUpperCase());
+  const [kind, sku, target, confirmed] = fields;
+  const listing = listingDetails(command);
+  if (kind === 'PHOTO') {
+    if (!skuPattern.test(sku || '') || !((target === 'ORIGINAL' && fields.length === 3) ||
+        (target === 'PUBLIC' && confirmed === 'YES' && fields.length === 4))) return guide;
+  } else if (listing?.action !== 'new') {
+    return outcome({status:'invalid'},sku);
+  }
+  const url = botbizPhotoURL(input.photo);
+  if (!url) return 'JPG या PNG फ़ोटो WhatsApp में फ़ोटो के रूप में भेजें। फिर KGN ADD से कोशिश करें।';
+  if (listing) {
+    const found = await callDraft(db, listing.sku, 'get', {});
+    if (found.status !== 'missing') return outcome(found.status === 'found' ? {status:'duplicate'} : found, listing.sku);
+    let image: Uint8Array;
+    try { image = await cleanJpeg(url); } catch { return 'फ़ोटो पढ़ी नहीं जा सकी। दूसरी JPG या PNG फ़ोटो भेजें।'; }
+    return storePhoto(db, listing.sku, originalBucket, image, path =>
+      callDraft(db,listing.sku,'new',{...listing.row,original:[path]}));
+  }
+
+  const found = await callDraft(db,sku,'get',{});
+  if (!found.item) return outcome(found,sku);
+  const photos = photoList(found.item);
+  const gallery = target === 'PUBLIC' ? photos.public : photos.original;
+  if (gallery.length >= 4) return 'इस गैलरी में 4 फ़ोटो हैं। KGN LISTING में REMOVE से एक फ़ोटो हटाएँ।';
+  let image: Uint8Array;
+  try { image = await cleanJpeg(url); } catch { return 'फ़ोटो पढ़ी नहीं जा सकी। दूसरी JPG या PNG फ़ोटो भेजें।'; }
+  return storePhoto(db, sku, target === 'PUBLIC' ? publicBucket : originalBucket, image, path => {
+    gallery.push(path);
+    return callDraft(db,sku,'photos',photos);
+  });
+}
+
+export async function manageListing(db: Store, phone: string, value: unknown, setVisibility: (visibility: string) => Promise<string>) {
+  const denial = await checkAccess(db,phone);
+  if (denial) return denial;
+  const command = message(value);
+  if (/^(?:HELP\s+EN)$/i.test(command)) return 'Use KGN ADD to save a draft with an original JPG, then KGN LISTING → STATUS, COVER, REMOVE, COPY, STOCK, DIKHAO or HATAO. Rates go in the pricing fields only. NEW / EDIT format:\n' + syntax;
+  if (/^(?:HELP\s+UR)$/i.test(command)) return 'اصل JPG کے ساتھ مسودہ بنانے کے لیے KGN ADD بھیجیں۔ پھر KGN LISTING کے ذریعے DIKHAO سے شائع یا HATAO سے چھپائیں۔ نئی یا موجودہ لسٹنگ کا فارم:\n' + syntax;
+  if (/^(?:HELP|मदद)?$/i.test(command)) return guide + '\n\n' + syntax + '\n' + rules;
+  const details = listingDetails(command);
+  if (details) return outcome(await callDraft(db,details.sku,details.action,details.row),details.sku);
+  if (/^(?:DIKHAO|HATAO)\s+/i.test(command)) return setVisibility(command);
+
+  const simple = /^(STATUS) (.+)$/i.exec(command);
+  const numbered = /^(COVER|COPY|REMOVE|STOCK) (.+?) (?:(ORIGINAL|PUBLIC) )?(\d{1,8})(?: (YES))?$/i.exec(command);
+  if (!simple && !numbered) return guide + '\n\n' + syntax + '\n' + rules;
+  const [ , verb, rawSku, rawGallery, rawNumber, confirmed] = (simple || numbered)!;
+  const sku = rawSku.toUpperCase(), action = verb.toUpperCase(), number = Number(rawNumber);
+  if (!skuPattern.test(sku)) return guide;
+  if (action === 'STOCK') {
+    if (rawGallery || confirmed || !Number.isInteger(number) || number < 0 || number > 10_000_000) return 'शुरुआती स्टॉक के लिए STOCK SKU 24 जैसे लिखें।';
+    return outcome(await callDraft(db,sku,'stock',{quantity:number,action:'opening',note:'WhatsApp catalogue'}),sku);
+  }
+  const found = await callDraft(db,sku,'get',{});
+  if (!found.item) return outcome(found,sku);
+  const { item } = found;
+  if (action === 'STATUS') return [
+    sku + (item.published ? ' · Published' : ' · Draft'), item.name_hi, item.name_en, item.name_ur,
+    'Original फोटो ' + item.image_paths.length + '/4 · Public फोटो ' + item.public_image_paths.length + '/4',
+    'स्टॉक ' + (item.stock_qty ?? 'दर्ज नहीं') + (item.is_new ? ' · New Arrival' : '') + (item.is_featured ? ' · Featured' : ''),
+  ].join('\n');
+
+  const photos = photoList(item);
+  const gallery = rawGallery?.toUpperCase() === 'PUBLIC' ? photos.public : photos.original;
+  const index = number - 1;
+  if (index < 0 || !gallery[index]) return 'यह फ़ोटो नंबर नहीं मिला। STATUS में गैलरी की संख्या जाँचें।';
+  if (action === 'COPY') {
+    if (rawGallery || confirmed?.toUpperCase() !== 'YES') return 'बिना भाव वाली Original फ़ोटो जाँचें। फिर COPY ' + sku + ' ' + number + ' YES भेजें।';
+    if (photos.public.length >= 4) return 'Public गैलरी में 4 फ़ोटो हैं। पहले एक हटाएँ।';
+    const { data, error } = await db.storage.from(originalBucket).download(gallery[index]);
+    if (!data || error || data.type !== 'image/jpeg' || data.size > outputLimit) return 'Original फ़ोटो नहीं मिली। अलग Public फ़ोटो भेजें।';
+    return storePhoto(db,sku,publicBucket,new Uint8Array(await data.arrayBuffer()),path => {
+      photos.public.push(path);
+      return callDraft(db,sku,'photos',photos);
+    });
+  }
+  const [selected] = gallery.splice(index,1);
+  if (action === 'COVER') gallery.unshift(selected);
+  return outcome(await callDraft(db,sku,'photos',photos),sku);
+}
+
