@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
-import { checkoutKey, confirmationCode, hex, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, verifyQuote } from './checkout.ts';
+import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote } from './checkout.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -13,6 +13,13 @@ const refresh = 'भाव, स्टॉक या पिछला चयन ब
 function approvedRetailers(phone: string) {
   return db.from('kgn_retailers').select('user_id,contact_name,address,city')
     .eq('phone', phone).eq('status', 'approved').limit(2);
+}
+
+function findPublishedProduct(productKey: string) {
+  const id = listingProductId(productKey);
+  return db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
+    .eq('published', true)
+    .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
 }
 
 function reply(state: string, message: string, fields: Record<string, unknown> = {}, status = 200) {
@@ -51,20 +58,36 @@ Deno.serve(async request => {
     const action = request.headers.get('x-kgn-whatsapp-action');
 
     if (action === 'catalog') {
-      const { data, error } = await db.from('products').select('sku,name_hi,name_en')
-        .eq('published', true).order('sku').limit(10);
+      const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
+        ? body.cursor.slice(5) : '';
+      let query = db.from('products').select('id,sku,name_hi,name_en')
+        .eq('published', true).order('id').limit(10);
+      if (uuid.test(cursor)) query = query.gt('id', cursor);
+      const { data, error } = await query;
       if (error) return reply('unavailable', temporary, {}, 503);
-      return reply('catalog', '', { data: data.map(product => ({
-        id: product.sku, name: product.sku.slice(0, 24), description: (product.name_hi || product.name_en).slice(0, 72),
-      })) });
+      const rows = data.slice(0, 9).map(product => {
+        const title = (product.name_hi || product.name_en || product.sku || 'डिज़ाइन').trim() || 'डिज़ाइन';
+        const code = product.sku?.trim();
+        return {
+          id: listingProductKey(product.id),
+          name: Array.from(title).slice(0, 24).join(''),
+          description: code ? Array.from(code + ' · ' + title).slice(0, 72).join('') : '',
+        };
+      });
+      if (data.length > 9) {
+        rows.push({ id: 'page:' + data[8].id, name: 'अगले डिज़ाइन देखें', description: 'कैटलॉग का अगला पेज खोलें' });
+      } else if (uuid.test(cursor) || rows.length === 0) {
+        rows.push({ id: 'page:start', name: rows.length ? 'शुरू से देखें' : 'कैटलॉग फिर देखें',
+          description: rows.length ? 'पहला पेज खोलें' : 'इस पेज पर अभी कोई डिज़ाइन नहीं है' });
+      }
+      return reply('catalog', '', { data: rows });
     }
 
     if (action === 'sizes' || action === 'variants') {
       const sku = body.sku;
-      if (typeof sku !== 'string' || !/^[A-Z0-9-]{1,30}$/.test(sku)) return reply('invalid', refresh, { data: [] });
+      if (!validProductKey(sku)) return reply('invalid', refresh, { data: [] });
       const [{ data: product, error }, eligible] = await Promise.all([
-        db.from('products').select('id,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
-          .eq('sku', sku).eq('published', true).maybeSingle(),
+        findPublishedProduct(sku),
         action === 'variants' ? approvedRetailers(phone) : null,
       ]);
       if (error || eligible?.error) return reply('unavailable', temporary, { data: [] }, 503);
@@ -107,14 +130,12 @@ Deno.serve(async request => {
     if (!selection) return reply('invalid', refresh);
 
     if (!quote) {
-      const { data: product, error: productError } = await db.from('products')
-        .select('id,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
-        .eq('sku', selection.sku).eq('published', true).maybeSingle();
+      const { data: product, error: productError } = await findPublishedProduct(selection.sku);
       if (productError) return reply('unavailable', temporary, {}, 503);
       const price = product && pricedSelection(product, selection);
       if (!product || !price) return reply('invalid', refresh);
       const quoteToken = await signQuote(await key, shopper, policy, selection, price.subtotal, now);
-      return reply('review', `${product.name_hi || product.name_en} (${selection.sku})\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\nऑर्डर गोपनीयता सूचना ${privacy}\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
+      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\nऑर्डर गोपनीयता सूचना ${privacy}\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
     }
 
     // The existing checkout owns stock reservation, repricing, deduplication and payment reconciliation.
@@ -126,7 +147,7 @@ Deno.serve(async request => {
     if (existingError) return reply('unavailable', temporary, {}, 503);
     let orderId = existing?.id;
     if (!orderId) {
-      const { data: product, error: productError } = await db.from('products').select('id').eq('sku', selection.sku).eq('published', true).maybeSingle();
+      const { data: product, error: productError } = await findPublishedProduct(selection.sku);
       if (productError) return reply('unavailable', temporary, {}, 503);
       if (!product) return reply('invalid', refresh);
       const { data: order, error: orderError } = await db.rpc('kgn_prepare_retailer_checkout', {
