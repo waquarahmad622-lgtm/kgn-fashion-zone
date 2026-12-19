@@ -14,7 +14,20 @@ const sixOnly = new Set(['20-30', '22-32']);
 const fiveOnly = new Set(['32-40', '28-32']);
 const threeOrSix = new Set(['0-0', '16-18', '20-20', '20-24', '26-30', '32-34', '32-36', '38-40', '32-32']);
 const letterSizes = new Set(['S', 'M', 'L', 'XL', 'XXL', 'XXXL', '4XL']);
-const skuPattern = /^[A-Z0-9-]{1,30}$/;
+const legacySkuPattern = /^[A-Z0-9-]{1,30}$/;
+const productKeyPattern = /^P([A-F0-9]{32})$/;
+export const validProductKey = (value: unknown): value is string =>
+  typeof value === 'string' && (legacySkuPattern.test(value) || productKeyPattern.test(value));
+
+export function listingProductKey(id: string) {
+  return 'P' + id.replaceAll('-', '').toUpperCase();
+}
+
+export function listingProductId(key: string) {
+  const value = productKeyPattern.exec(key)?.[1]?.toLowerCase();
+  if (!value) return;
+  return [value.slice(0, 8), value.slice(8, 12), value.slice(12, 16), value.slice(16, 20), value.slice(20)].join('-');
+}
 const sizePattern = /^[A-Z0-9-]{1,20}$/;
 const pinPattern = /^[1-9][0-9]{5}$/;
 const integer = (value: unknown, min: number, max: number): value is number =>
@@ -29,9 +42,9 @@ export function phoneNumber(value: unknown) {
 
 export function selectionFrom(variant: unknown, delivery: unknown): Selection | undefined {
   if (typeof variant !== 'string' || typeof delivery !== 'string') return;
-  const match = /^([A-Z0-9-]{1,30})_([A-Z0-9-]{1,20})_([3456])_([3456])$/.exec(variant.trim());
+  const match = /^([A-Z0-9-]{1,33})_([A-Z0-9-]{1,20})_([3456])_([3456])$/.exec(variant.trim());
   const details = /^([1-9][0-9]{0,2})\s+([1-9][0-9]{5})$/.exec(delivery.trim());
-  if (!match || !details) return;
+  if (!match || !details || !validProductKey(match[1])) return;
   return { sku: match[1], size: match[2], pack: Number(match[3]), pieces: Number(match[4]), bundles: Number(details[1]), pin: details[2] };
 }
 
@@ -94,7 +107,7 @@ export async function verifyQuote(key: CryptoKey, shopper: string, policy: strin
   if (!await crypto.subtle.verify('HMAC', key, bytes, utf8.encode(`kgn-wa-quote\n${scoped(shopper, policy)}\n${payload}`))) return;
   const [sku, size, pack, pieces, bundles, pin, total, expiry, nonce, ...extra] = atob(payload.replaceAll('-', '+').replaceAll('_', '/')).split('|');
   const expires = Number(expiry), subtotal = Number(total);
-  if (extra.length || !skuPattern.test(sku) || !sizePattern.test(size) || !pinPattern.test(pin) ||
+  if (extra.length || !validProductKey(sku) || !sizePattern.test(size) || !pinPattern.test(pin) ||
       !integer(Number(pack), 3, 6) || !integer(Number(pieces), 3, 6) || !integer(Number(bundles), 1, 999) ||
       !integer(subtotal, 1, 100000000) || !integer(expires, now, now + 600) || !/^[0-9a-f]{24}$/.test(nonce)) return;
   return { sku, size, pack: Number(pack), pieces: Number(pieces), bundles: Number(bundles), pin, subtotal, expires, nonce };
