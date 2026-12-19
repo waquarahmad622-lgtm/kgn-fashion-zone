@@ -17,28 +17,57 @@ const paymentURL = (value: string) => {
   return u.href;
 };
 
-// Expiry alone does not release an issued link's stock. Require a final, unpaid
-// gateway state, a grace period, and a fresh row lock in the service-only RPC.
-async function releaseExpired(db: ReturnType<typeof createClient>, authorization: string) {
-  const { data: rows, error } = await db.rpc('kgn_checkout_expiry_candidates');
-  if (error || !Array.isArray(rows)) return;
-  await Promise.allSettled(rows.map(async row => {
-    if (!row.payment_link_id && row.payment_link_state === 'none') {
-      await db.rpc('kgn_release_expired_checkout', { p_id: row.id, p_link: null });
-      return;
-    }
-    if (!/^plink_[A-Za-z0-9]+$/.test(row.payment_link_id || '')) return;
-    const result = await fetch('https://api.razorpay.com/v1/payment_links/' + row.payment_link_id, {
-      headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(4000),
+type CheckoutCandidate = { id: string; payment_link_id: string | null; payment_link_state: string; amount: number };
+
+async function reconcileCheckout(db: ReturnType<typeof createClient>, authorization: string, row: CheckoutCandidate) {
+  if (!row.payment_link_id && row.payment_link_state === 'none') {
+    const {data, error} = await db.rpc('kgn_release_expired_checkout', {p_id: row.id, p_link: null});
+    if (error) throw error;
+    return data === true ? 'released' : 'pending';
+  }
+  if (!row.payment_link_id || !/^plink_[A-Za-z0-9]+$/.test(row.payment_link_id)) return 'pending';
+
+  const result = await fetch('https://api.razorpay.com/v1/payment_links/' + row.payment_link_id, {
+    headers: {Authorization: authorization}, redirect: 'error', signal: AbortSignal.timeout(4000),
+  });
+  if (!result.ok) throw new Error('Payment link lookup failed');
+  const link = await result.json();
+  if (link.id !== row.payment_link_id || link.reference_id !== row.id ||
+      link.currency !== 'INR' || link.amount !== row.amount) return 'pending';
+
+  // Razorpay's authenticated link details include the captured payment even
+  // when the payment_link.paid webhook arrives late or is missed.
+  if (link.status === 'paid' && link.amount_paid === row.amount && Array.isArray(link.payments)) {
+    const payment = link.payments.length === 1 ? link.payments[0] : undefined;
+    if (!payment || payment.status !== 'captured' || payment.amount !== row.amount ||
+        !/^pay_[A-Za-z0-9]+$/.test(payment.payment_id) ||
+        (payment.plink_id && payment.plink_id !== row.payment_link_id)) return 'pending';
+    const {error} = await db.rpc('kgn_verify_payment', {
+      p_id: row.id, p_link: link.id, p_reference: payment.payment_id,
+      p_amount: row.amount, p_currency: 'INR',
     });
-    if (!result.ok) return;
-    const link = await result.json();
-    if (link.id === row.payment_link_id && link.reference_id === row.id &&
-        link.currency === 'INR' && link.amount === row.amount && link.amount_paid === 0 &&
-        ['expired', 'cancelled'].includes(link.status) && (!link.payments || link.payments.length === 0)) {
-      await db.rpc('kgn_release_expired_checkout', { p_id: row.id, p_link: link.id });
-    }
-  }));
+    if (error) throw error;
+    return 'verified';
+  }
+
+  // Keep reservations for open, partial or ambiguous payments.
+  if (link.amount_paid !== 0 || !['expired', 'cancelled'].includes(link.status) ||
+      (link.payments !== null && (!Array.isArray(link.payments) || link.payments.length !== 0))) return 'pending';
+  const {data, error} = await db.rpc('kgn_release_expired_checkout', {p_id: row.id, p_link: link.id});
+  if (error) throw error;
+  return data === true ? 'released' : 'pending';
+}
+
+async function reconcileExpired(db: ReturnType<typeof createClient>, authorization: string) {
+  const { data: rows, error } = await db.rpc('kgn_checkout_expiry_candidates');
+  if (error || !Array.isArray(rows)) throw new Error('Could not claim checkout reconciliation batch');
+  const results = await Promise.allSettled(rows.map(row => reconcileCheckout(db, authorization, row)));
+  const counts = {checked: rows.length, released: 0, verified: 0, pending: 0, failed: 0};
+  for (const entry of results) {
+    if (entry.status === 'rejected') counts.failed++;
+    else counts[entry.value]++;
+  }
+  return counts;
 }
 
 Deno.serve(async req => {
@@ -53,6 +82,24 @@ Deno.serve(async req => {
     body = JSON.parse(raw);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error();
   } catch { return json({ error: 'Invalid checkout request' }, 400); }
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  if (body.action === 'reconcile') {
+    const stamp = req.headers.get('x-kgn-reconcile-time') ?? '';
+    const signature = req.headers.get('x-kgn-reconcile-signature') ?? '';
+    if (!/^\d{10}$/.test(stamp) || !/^[0-9a-f]{64}$/.test(signature)) return json({error: 'Unauthorized'}, 403);
+    const db = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, {auth: {persistSession: false}});
+    const {data: authorized, error} = await db.rpc('kgn_allow_checkout_reconcile', {
+      p_timestamp: Number(stamp), p_signature: signature,
+    });
+    if (error || authorized !== true) return json({error: 'Unauthorized'}, 403);
+    const key = Deno.env.get('RAZORPAY_KEY_ID'), secret = Deno.env.get('RAZORPAY_KEY_SECRET');
+    if (!key || !secret) return json({error: 'Online payment is not configured'}, 503);
+    try {
+      return json(await reconcileExpired(db, 'Basic ' + btoa(key + ':' + secret)));
+    } catch {
+      return json({error: 'Checkout reconciliation unavailable'}, 503);
+    }
+  }
   if (typeof body.token !== 'string' || !privateKey.test(body.token)) return json({ error: 'Invalid private checkout key' }, 400);
   if (body.id !== undefined && (typeof body.id !== 'string' || !uuid.test(body.id))) return json({ error: 'Invalid order' }, 400);
   if (!body.id && (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 30 ||
@@ -62,7 +109,6 @@ Deno.serve(async req => {
   const key = Deno.env.get('RAZORPAY_KEY_ID'), secret = Deno.env.get('RAZORPAY_KEY_SECRET');
   if (!key || !secret) return json({ error: 'Online payment is not available. Contact the store.' }, 503);
   const authorization = 'Basic ' + btoa(key + ':' + secret);
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const chatCheckout = Boolean(body.id && serviceKey && req.headers.get('x-kgn-checkout-source') === 'whatsapp' &&
     req.headers.get('authorization') === `Bearer ${serviceKey}`);
   const db = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false } });
@@ -80,7 +126,7 @@ Deno.serve(async req => {
       if (retailerError || retailer?.status !== 'approved') return json({ error: 'Retailer approval required' }, 403);
       retailerUser = identity.user.id;
     }
-    await releaseExpired(db, authorization);
+    await reconcileExpired(db, authorization).catch(() => {});
     if (!id) {
       // Retailer access, prices, availability, policy, phone rate limit,
       // idempotency and stock reservation are checked in one DB transaction.
@@ -130,7 +176,8 @@ Deno.serve(async req => {
       }
       const { data: saved, error: saveError } = await db.from('kgn_orders').update({
         payment_link_id: link.id, payment_url: target, payment_link_state: 'ready', updated_at: new Date().toISOString(),
-      }).eq('id', id).eq('checkout_mode', 'direct').eq('payment_link_state', 'creating').select('id').maybeSingle();
+      }).eq('id', id).eq('checkout_mode', 'direct').eq('status', 'confirmed')
+        .eq('payment_status', 'unpaid').eq('payment_link_state', 'creating').select('id').maybeSingle();
       if (saveError || !saved) throw Error('Payment link needs store verification.');
       return json({ id, url: target, amount: claim.amount });
     } catch (error) {
