@@ -10,9 +10,9 @@
 <script src="./admin.js?v=41" defer></script>
 <script src="./admin-bundles.js?v=34" defer></script>
 <script src="./admin-inventory-v25.js?v=25" defer></script>
-<script src="./admin-orders.js?v=44" defer></script>
+<script src="./admin-orders.js?v=45" defer></script>
 <script src="./cityreach-brand-v26.js?v=28" defer></script>
-<link rel="stylesheet" href="./retailer-access.css?v=46"><script src="./admin-retailers.js?v=45" defer></script>
+<link rel="stylesheet" href="./retailer-access.css?v=46"><script src="./admin-retailers.js?v=46" defer></script>
 </head><body>
 <header class="top"><img src="./logo.png" alt="K.G.N. logo"><div><strong>K.G.N. Fashion Zone</strong><small>SECURE CLOUD ADMIN</small></div><a href="./index.html">← ग्राहक ऐप</a></header>
 <main class="wrap">
@@ -26,6 +26,14 @@
 </section>
 <section id="adminPanel" hidden>
  <div class="bar"><div><h1>Cloud Product Manager</h1><p id="signedInAs"></p></div><button id="logoutBtn" class="ghost">Log out</button></div>
+ <nav id="kgnAdminSections" class="toggles" aria-label="एडमिन के विकल्प">
+  <button type="button" class="primary" aria-pressed="true" aria-controls="kgnAdminCatalogue">कैटलॉग और स्टॉक</button>
+  <button type="button" class="ghost" aria-pressed="false" aria-controls="kgnAdminRetailers">दुकानदार रजिस्ट्रेशन और मंज़ूरी</button>
+  <button type="button" class="ghost" aria-pressed="false" aria-controls="kgnAdminOrders">ऑर्डर, भुगतान और ट्रैकिंग</button>
+ </nav>
+ <div id="kgnAdminRetailers" hidden></div>
+ <div id="kgnAdminOrders" hidden></div>
+ <div id="kgnAdminCatalogue">
  <div class="stats"><div><small>कुल प्रोडक्ट</small><strong id="totalCount">0</strong></div><div><small>Published</small><strong id="liveCount">0</strong></div><div><small>Drafts</small><strong id="draftCount">0</strong></div></div>
  <div class="panel"><div class="bar"><h2>Product Listing</h2><button id="newBtn" class="primary">＋ नया प्रोडक्ट</button></div><div id="productList" class="items"></div></div>
  <section class="panel" id="inventoryPanel" aria-label="Secure stock ledger">
@@ -56,5 +64,6 @@
  </form>
  <div class="panel"><h2>Store Display Settings</h2><label class="toggle"><input id="festiveEnabled" type="checkbox"> Seasonal/Festive banner दिखाएँ</label><button id="saveSettings" class="primary" type="button">Cloud Settings सेव करें</button></div>
  <p class="foot">Admin actions are enforced by database RLS, not by hiding buttons. Product photos are publicly accessible once uploaded because they are in a public-display image bucket. Do not upload confidential photos.</p>
+ </div>
 </section>
 </main></body></html>
