@@ -165,9 +165,9 @@ async function callDraft(db: Store, sku: string, action: string, data: object): 
 
 function outcome(result: Result, sku: string) {
   switch (result.status) {
-    case 'draft_saved': return sku + ' का ड्राफ़्ट सेव है। फ़ोटो जोड़ने के लिए KGN ADD भेजें। जाँच के बाद KGN LISTING में DIKHAO ' + sku + ' भेजें।';
+    case 'draft_saved': return sku + ' का ड्राफ़्ट सेव है। फ़ोटो जोड़ने या Publish करने के लिए KGN ADMIN से अपना विकल्प चुनें।';
     case 'edited': return sku + ' की जानकारी सेव हो गई।';
-    case 'photos_saved': return sku + ' की फ़ोटो सेव हो गईं। लिस्टिंग की स्थिति देखने के लिए KGN LISTING में STATUS ' + sku + ' भेजें।';
+    case 'photos_saved': return sku + ' की फ़ोटो सेव हो गईं। स्थिति देखने के लिए KGN ADMIN में लिस्टिंग की स्थिति चुनें।';
     case 'stock_saved': return sku + ' का शुरुआती स्टॉक Inventory में दर्ज हो गया। कुल ' + result.balance + '।';
     case 'stock_rejected': return 'स्टॉक पहले से दर्ज है या मात्रा सही नहीं है। बदलाव के लिए ऐप का Inventory खोलें।';
     case 'duplicate': return sku + ' एक नया SKU होना चाहिए। मौजूदा SKU बदलने के लिए EDIT इस्तेमाल करें।';
@@ -294,3 +294,65 @@ export async function manageListing(db: Store, phone: string, value: unknown, se
   return outcome(await callDraft(db,sku,'photos',photos),sku);
 }
 
+
+type AdminMenuInput = Input & { choice?: unknown; photo_choice?: unknown };
+const menuRetry = 'KGN ADMIN भेजें और मेन्यू से अपना काम चुनें।';
+const skuPrompt = 'सही SKU भेजें, जैसे KGN-005। ' + menuRetry;
+const adminMenuActions = new Map([
+  ['लिस्टिंग की स्थिति','STATUS'], ['प्रकाशित करें','DIKHAO'], ['लिस्टिंग छिपाएँ','HATAO'],
+]);
+const adminPhotoActions = new Map([
+  ['Original कवर चुनें','COVER ORIGINAL'], ['Public कवर चुनें','COVER PUBLIC'],
+  ['Original फ़ोटो हटाएँ','REMOVE ORIGINAL'], ['Public फ़ोटो हटाएँ','REMOVE PUBLIC'],
+]);
+
+export async function manageAdminMenu(
+  db: Store, phone: string, input: AdminMenuInput, setVisibility: (visibility: string) => Promise<string>,
+) {
+  if (phone !== owner) return 'खरीदारी के विकल्प देखने के लिए Hi भेजें।';
+  const choice = message(input.choice).normalize('NFC');
+  const details = message(input.details);
+  const run = (command: string) => manageListing(db, phone, command, setVisibility);
+
+  if (choice === 'नया ड्राफ़्ट बनाएँ' || choice === 'जानकारी बदलें') {
+    const verb = choice === 'नया ड्राफ़्ट बनाएँ' ? 'NEW' : 'EDIT';
+    const command = verb + ' | ' + details.replace(/^(?:NEW|EDIT)\s*\|\s*/i, '');
+    if (!listingDetails(command)) {
+      return 'जानकारी अधूरी है या फ़ॉर्मेट गलत है। ' + menuRetry + '\n\n' + syntax.replace('NEW | ', '') + '\n' + rules;
+    }
+    return run(command);
+  }
+
+  const [sku, argument, confirmation, ...extra] = details.split('|').map(value => value.trim().toUpperCase());
+  const action = adminMenuActions.get(choice);
+  if (action) return skuPattern.test(sku) && argument === undefined ? run(action + ' ' + sku) : skuPrompt;
+  if (choice === 'शुरुआती स्टॉक') {
+    if (!skuPattern.test(sku) || !/^\d{1,8}$/.test(argument || '') || confirmation !== undefined) {
+      return 'SKU और शुरुआती स्टॉक भेजें, जैसे KGN-005 | 24। ' + menuRetry;
+    }
+    return run('STOCK ' + sku + ' ' + argument);
+  }
+  if (choice !== 'फ़ोटो के विकल्प') return menuRetry;
+  if (!skuPattern.test(sku)) return skuPrompt;
+
+  const photoChoice = message(input.photo_choice).normalize('NFC');
+  if (photoChoice === 'Original फ़ोटो जोड़ें' || photoChoice === 'Public फ़ोटो जोड़ें') {
+    const isPublic = photoChoice === 'Public फ़ोटो जोड़ें';
+    if (confirmation !== undefined || (isPublic ? argument !== 'YES' : argument !== undefined)) {
+      return (isPublic ? 'बिना भाव वाली फ़ोटो की पुष्टि करें। उदाहरण KGN-005 | YES। ' : 'केवल SKU भेजें, जैसे KGN-005। ') + menuRetry;
+    }
+    const target = isPublic ? 'PUBLIC | YES' : 'ORIGINAL';
+    return addListing(db, phone, { details: 'PHOTO | ' + sku + ' | ' + target, photo: input.photo });
+  }
+  if (!/^[1-4]$/.test(argument || '') || extra.length) {
+    return 'SKU और फ़ोटो का नंबर भेजें, जैसे KGN-005 | 2। ' + menuRetry;
+  }
+  if (photoChoice === 'Public में कॉपी करें') {
+    if (confirmation !== 'YES') return 'फ़ोटो में भाव जाँचकर SKU, नंबर और YES भेजें, जैसे KGN-005 | 2 | YES। ' + menuRetry;
+    return run('COPY ' + sku + ' ' + argument + ' YES');
+  }
+  const photoAction = adminPhotoActions.get(photoChoice);
+  if (!photoAction || confirmation !== undefined) return menuRetry;
+  const [verb, gallery] = photoAction.split(' ');
+  return run([verb, sku, gallery, argument].join(' '));
+}
