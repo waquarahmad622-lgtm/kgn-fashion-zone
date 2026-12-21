@@ -1,0 +1,32 @@
+// Local fixture only. No actual signature, provider or live database calls.
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const src=fs.readFileSync(path.join(__dirname,'../receipt.js'),'utf8');
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS3sAAAAASUVORK5CYII=','base64');
+const base64=png.toString('base64'),hash=crypto.createHash('sha256').update(png).digest('hex');
+const base={id:'aaaaaaaa-aaaa-4aaa-8aaa-000000000001',order_number:10030,payment_verified:true,payment_status:'paid',payment_method:'online',paid_at:'2026-12-20T04:00:00Z',supplier:{signer_version:'fixture-v1',signature_sha256:hash,stamp_sha256:hash}};
+const marks={version:'fixture-v1',signature_png:base64,stamp_png:base64};
+const tick=()=>new Promise(r=>setTimeout(r,5));
+async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await tick()}throw Error('Fixture timed out')}
+function setup({mode='issued',ref='10030',deferred=false}={}){
+ const nodes=new Map(),calls=[];let auth,session={user:{id:'fixture-owner'}},prints=0,release,rendered=null;
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,disabled:false,textContent:'',attrs:{},naturalWidth:1,complete:true,setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]??null},removeAttribute(k){delete this.attrs[k]},addEventListener(){},removeEventListener(){},decode:async()=>{}});return nodes.get(id)};
+ const clear=()=>{node('issuerMarks').hidden=true;node('issuerStamp').removeAttribute('src');node('issuerSignature').removeAttribute('src');rendered=null};
+ const client={auth:{getSession:async()=>({data:{session}}),onAuthStateChange(fn){auth=fn}},async rpc(name,args){calls.push({name,args});if(name==='kgn_read_bill_signer_assets'){if(deferred) await new Promise(r=>release=r);return {data:mode==='missing'?null:mode==='version'?{...marks,version:'wrong'}:mode==='tampered'?{...marks,signature_png:Buffer.concat([png,Buffer.from('bad')]).toString('base64')}:mode==='nonpng'?{...marks,signature_png:Buffer.from('not png').toString('base64')}:marks}}return {data:mode==='other'?null:mode==='pending'?{bill_pending:true,order_number:10030,reason:'awaiting_automation'}:{...base,bill_issued:mode!=='draft',...(mode==='unpaid'?{payment_verified:false,payment_status:'unpaid',paid_at:null}:{}),...(mode==='truthy'?{payment_verified:'true'}:{})}}}};
+ const window={addEventListener(){},setInterval(){},KGN_CLOUD_CONFIG:{url:'fixture',publishableKey:'fixture'},supabase:{createClient:()=>client},KGNCompositionBill:{clear,render(o){rendered=o;clear();rendered=o}},print(){prints++}};
+ vm.runInNewContext(src,{window,document:{getElementById:node,addEventListener(){},hidden:false},location:{search:'?order='+ref},URLSearchParams,crypto:crypto.webcrypto,Uint8Array,atob,setTimeout,clearTimeout});
+ auth('INITIAL_SESSION');return {node,calls,get prints(){return prints},get rendered(){return rendered},logout(){session=null;auth('SIGNED_OUT')},release(){release?.()},get pending(){return !!release}};
+}
+let n=0;async function check(name,fn){await fn();n++;console.log('PASS '+name)}
+(async()=>{
+ await check('issued numeric receipt loads exact hashed private marks',async()=>{const f=setup();await wait(()=>!f.node('receipt').hidden);assert.equal(f.calls[0].name,'kgn_app_payment_receipt_number');assert.equal(f.calls[1].name,'kgn_read_bill_signer_assets');assert.equal(f.node('issuerSignature').attrs.src,'data:image/png;base64,'+base64);assert.equal(f.node('issuerMarks').hidden,false);assert.equal(f.node('paidMark').hidden,false);await f.node('print').onclick();assert.equal(f.prints,1)});
+ await check('unpaid issued bill loads same private marks without a PAID badge',async()=>{const f=setup({mode:'unpaid'});await wait(()=>!f.node('receipt').hidden);assert.equal(f.node('issuerMarks').hidden,false);assert.equal(f.node('paidMark').hidden,true);await f.node('print').onclick();assert.equal(f.prints,1)});
+ await check('truthy verification value cannot reveal PAID',async()=>{const f=setup({mode:'truthy'});await wait(()=>!f.node('receipt').hidden);assert.equal(f.node('paidMark').hidden,true)});
+ await check('pending automatic bill never retrieves signer assets or prints',async()=>{const f=setup({mode:'pending'});await wait(()=>f.node('status').textContent.includes('10030'));assert.equal(f.calls.length,1);assert.equal(f.node('receipt').hidden,true);assert.equal(f.node('signIn').hidden,true);assert.equal(f.rendered,null);await f.node('print').onclick();assert.equal(f.prints,0)});
+ await check('legacy UUID receipt uses same owner-scoped asset RPC',async()=>{const f=setup({ref:base.id});await wait(()=>!f.node('receipt').hidden);assert.equal(f.calls[0].name,'kgn_app_payment_receipt');assert.equal(f.calls[1].args.p_reference,base.id)});
+ await check('draft remains printable without signature retrieval',async()=>{const f=setup({mode:'draft'});await wait(()=>!f.node('receipt').hidden);assert.equal(f.calls.length,1);assert.equal(f.node('issuerMarks').hidden,true);assert.equal(f.node('issuerSignature').attrs.src,undefined);await f.node('print').onclick();assert.equal(f.prints,1)});
+ for(const mode of ['missing','version','tampered','nonpng'])await check(mode+' private assets fail closed',async()=>{const f=setup({mode});await wait(()=>f.node('status').textContent.includes('लोड नहीं'));assert.equal(f.node('receipt').hidden,true);assert.equal(f.node('issuerSignature').attrs.src,undefined);await f.node('print').onclick();assert.equal(f.prints,0)});
+ await check('non-owner/no receipt does not request signer asset',async()=>{const f=setup({mode:'other'});await wait(()=>f.node('status').textContent.includes('उपलब्ध नहीं'));assert.equal(f.calls.length,1);assert.equal(f.node('receipt').hidden,true)});
+ await check('logout while marks pending discards stale response',async()=>{const f=setup({deferred:true});await wait(()=>f.pending);f.logout();f.release();await wait(()=>f.node('status').textContent.includes('लॉगिन'));assert.equal(f.node('receipt').hidden,true);assert.equal(f.node('issuerSignature').attrs.src,undefined);assert.equal(f.prints,0)});
+ await check('logout after rendering removes marks',async()=>{const f=setup();await wait(()=>!f.node('receipt').hidden);f.logout();assert.equal(f.node('receipt').hidden,true);assert.equal(f.node('issuerSignature').attrs.src,undefined)});
+ console.log(`${n}/${n} signer/receipt fixture checks passed`);
+})().catch(e=>{console.error(e);process.exitCode=1});

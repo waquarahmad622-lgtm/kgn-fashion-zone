@@ -5,55 +5,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<title>भुगतान रसीद · K.G.N. Fashion Zone</title>
-<style>
-  body{margin:0;background:#f5f5f5;color:#242424;font:16px/1.55 system-ui,sans-serif}
-  main{max-width:700px;margin:24px auto;padding:24px;background:#fff;border-radius:12px}
-  h1{font-size:1.6rem;margin:0 0 .5rem}
-  h2{font-size:1.2rem}
-  .address{margin:0;color:#555}
-  [hidden]{display:none!important}
-  .actions{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}
-  button,a{font:inherit;color:#a61728}
-  button{padding:8px 14px;border:1px solid #a61728;border-radius:7px;background:#fff;cursor:pointer}
-  table{width:100%;border-collapse:collapse;font-size:.93rem}
-  th,td{padding:9px 5px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
-  th:nth-child(n+3),td:nth-child(n+3){text-align:right}
-  .wrap{overflow-x:auto}
-  .summary{display:grid;grid-template-columns:auto auto;gap:6px 20px;justify-content:end}
-  dt{text-align:right} dd{margin:0;text-align:right;font-weight:600}
-  #orderId{overflow-wrap:anywhere}
-  @media(max-width:720px){main{margin:0;padding:16px;border-radius:0}.summary{font-size:.94rem}}
-  @media print{body{background:#fff}main{margin:0;max-width:none;padding:0}.actions,#status{display:none}.wrap{overflow:visible}tr{break-inside:avoid}}
-</style>
+<title>Bill of Supply / Payment receipt · K.G.N. Fashion Zone</title>
+<link rel="stylesheet" href="./composition-bill.css?v=3">
 <script src="./cloud-config.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-<script src="./receipt.js?v=2" defer></script>
+<script src="./composition-bill.js?v=6" defer></script>
+<script src="./receipt.js?v=8" defer></script>
 </head>
 <body>
 <main>
-  <h1>K.G.N. FASHION ZONE</h1>
-  <p class="address">खान मार्केट, बरदहिया बाज़ार, खलीलाबाद, संत कबीर नगर, उत्तर प्रदेश 272175</p>
-  <h2>भुगतान रसीद</h2>
+  <div class="page-heading no-print"><a href="./index.html">← K.G.N. Fashion Zone</a><h1>Bill of Supply / भुगतान विवरण</h1></div>
   <p id="status" role="status">रसीद खोली जा रही है…</p>
   <div id="signIn" class="actions" hidden>
     <a href="./index.html?retailer=login" target="_blank" rel="noopener noreferrer">दुकानदार खाते में लॉगिन करें ↗</a>
-    <button type="button" id="retry">रसीद फिर खोलें</button>
   </div>
-  <section id="receipt" hidden>
-    <p>ऑर्डर <bdi id="orderId"></bdi><br>भुगतान की तारीख <bdi id="paidAt"></bdi></p>
-    <div class="wrap">
-      <table>
-        <thead><tr><th scope="col">सामान</th><th scope="col">साइज़</th><th scope="col">पीस</th><th scope="col">प्रति पीस</th><th scope="col">रकम</th></tr></thead>
+  <div class="actions no-print"><button type="button" id="retry">बिल / भुगतान विवरण फिर खोलें</button></div>
+  <section id="receipt" class="bill-sheet" hidden>
+    <p class="composition-declaration">composition taxable person, not eligible to collect tax on supplies</p>
+    <header class="supplier">
+      <h2>K.G.N. FASHION ZONE</h2>
+      <p>Ground Floor, Haji Islam Market, Nedula Chauraha, Khalilabad,<br>Sant Kabir Nagar, Uttar Pradesh - 272175</p>
+      <div class="supplier-identifiers"><span><strong>GSTIN:</strong> 09AXKPA0346E1ZV</span><span>State: Uttar Pradesh · Code: 09</span><span>Mob.: 7905275441</span></div>
+    </header>
+    <div class="bill-title"><h3>BILL OF SUPPLY</h3><span>प्राप्तकर्ता प्रति / Recipient copy</span></div>
+    <div class="bill-meta">
+      <div><p><strong>Bill No.:</strong> <bdi id="billNo" class="blank-field"></bdi></p><p>जारी करने की तारीख: <span id="issueDate" class="blank-field"></span></p></div>
+      <div><p><strong>Order No.:</strong> <bdi id="orderId"></bdi></p><p class="small">भुगतान: <span id="paymentStatus"></span></p><p id="paidAtRow" class="small" hidden>भुगतान की पुष्टि: <bdi id="paidAt"></bdi></p><p id="paidMark" class="paid-mark" hidden>PAID / भुगतान सत्यापित</p></div>
+    </div>
+    <div class="draft-notice"><strong id="billState">प्रारूप — अंतिम बिल नहीं</strong><p id="billNotice">बिल जारी करने की तारीख, लागू HSN और ग्राहक के billing/GST विवरण की पुष्टि बाकी है।</p></div>
+    <div class="parties">
+      <div class="party"><h4>ग्राहक / Billed to</h4><p id="recipientName"></p><p id="recipientAddress"></p><p class="small">GSTIN / UIN: <span id="recipientGstin"></span></p></div>
+      <div class="party"><h4>Delivery address / सामान पहुँचाने का पता</h4><p id="deliveryAddress"></p><p class="small">Transport / Vehicle: <span class="blank-field"></span></p><p class="small">Date / Place of supply: <span class="blank-field"></span></p></div>
+    </div>
+    <div class="items-wrap">
+      <table class="items-table">
+        <thead><tr><th scope="col">Sr.</th><th scope="col">Product / Size<br>विवरण</th><th scope="col">HSN</th><th scope="col">UQC</th><th scope="col">Qty<br>पीस</th><th scope="col">Rate<br>दर</th><th scope="col">Amount<br>रकम</th><th scope="col">Discount<br>छूट</th><th scope="col">Value<br>मूल्य</th></tr></thead>
         <tbody id="items"></tbody>
+        <tfoot><tr><th colspan="4" scope="row">Total quantity / कुल पीस</th><td id="totalQuantity"></td><td colspan="4"></td></tr></tfoot>
       </table>
     </div>
-    <dl class="summary">
-      <dt>माल की रकम</dt><dd id="subtotal"></dd>
-      <dt>डिलीवरी</dt><dd id="shipping"></dd>
-      <dt>भुगतान प्राप्त</dt><dd id="total"></dd>
-    </dl>
-    <div class="actions"><button type="button" id="print">प्रिंट करें / PDF सहेजें</button></div>
+    <div class="bill-totals">
+      <div class="amount-words"><strong>कुल राशि शब्दों में / Amount in words</strong><p id="totalWords"></p><p class="small">ग्राहक से GST अलग से नहीं लिया जाता। अलग छूट दर्ज न होने पर “—” दिखता है।</p></div>
+      <dl class="summary"><dt>माल की रकम</dt><dd id="subtotal"></dd><dt>डिलीवरी</dt><dd id="shipping"></dd><dt class="grand">कुल राशि</dt><dd id="total" class="grand"></dd><dt>शेष देय राशि</dt><dd id="amountDue"></dd></dl>
+    </div>
+    <div class="bill-footer">
+      <div><section><strong>Bank details</strong><p>A/c No.: 694910110001185</p><p>IFSC: BKID0006949</p></section><p class="small">दर और राशि मूल ऑर्डर के अनुसार हैं।</p></div>
+      <div class="signature"><span>प्राप्तकर्ता / Receiver</span><span class="signature-line"></span><span>Signature / हस्ताक्षर</span></div>
+      <div class="signature"><strong>For K.G.N. FASHION ZONE</strong><div id="issuerMarks" class="issuer-marks" hidden><img id="issuerStamp" class="issuer-stamp" width="128" height="128" alt="K.G.N. Fashion Zone की मुहर"><img id="issuerSignature" class="issuer-signature" width="176" height="64" alt="दिया गया हस्ताक्षर"></div><span>Authorised Signatory<br>मुहर एवं हस्ताक्षर</span></div>
+    </div>
+    <div class="bill-caption" id="billCaption">Bill No. और Order No. एक ही series में हैं। मुहर और हस्ताक्षर केवल जारी बिल पर उपलब्ध हैं। यह अंतिम जारी किया गया बिल नहीं है।</div>
+    <div class="actions print-actions"><button type="button" id="print">प्रारूप प्रिंट करें / PDF सहेजें</button></div>
   </section>
 </main>
 </body>

@@ -9,7 +9,7 @@
       title: 'मेरे ऑर्डर', login: 'दुकानदार खाते में लॉगिन करें', signIn: 'ऐप से किए गए ऑर्डर देखने के लिए अपने खाते में लॉगिन करें।',
       loading: 'ऑर्डर खोले जा रहे हैं…', empty: 'इस खाते से ऐप में किए गए ऑर्डर यहाँ दिखेंगे।',
       error: 'ऑर्डर लोड नहीं हो सके। फिर कोशिश करें।', reload: 'ऑर्डर रीफ़्रेश करें', more: 'पुराने ऑर्डर देखें',
-      receipt: 'भुगतान रसीद', track: 'पार्सल ट्रैक करें', help: 'WhatsApp पर पूछें', message: 'पिछला ऑर्डर',
+      receipt: 'भुगतान रसीद', bill: 'बिल देखें', track: 'पार्सल ट्रैक करें', help: 'WhatsApp पर पूछें', message: 'पिछला ऑर्डर',
       courier: 'कूरियर', paid: 'भुगतान प्राप्त', unpaid: 'भुगतान बाकी',
       status: {requested:'अनुरोध मिला', confirmed:'ऑर्डर दर्ज', packed:'पैक हो गया', shipped:'पार्सल भेज दिया', out_for_delivery:'डिलीवरी के लिए निकला', delivered:'डिलीवर हो गया', cancelled:'रद्द'}
     },
@@ -17,7 +17,7 @@
       title: 'My orders', login: 'Sign in to your retailer account', signIn: 'Sign in to see orders placed in the app.',
       loading: 'Loading orders…', empty: 'Orders from this retailer account will appear here.',
       error: 'Orders could not load. Try again.', reload: 'Refresh orders', more: 'See older orders',
-      receipt: 'Payment receipt', track: 'Track parcel', help: 'Ask on WhatsApp', message: 'ORDER STATUS',
+      receipt: 'Payment receipt', bill: 'View bill', track: 'Track parcel', help: 'Ask on WhatsApp', message: 'ORDER STATUS',
       courier: 'Courier', paid: 'Paid', unpaid: 'Payment pending',
       status: {requested:'Requested', confirmed:'Order received', packed:'Packed', shipped:'Shipped', out_for_delivery:'Out for delivery', delivered:'Delivered', cancelled:'Cancelled'}
     },
@@ -25,7 +25,7 @@
       title: 'میرے آرڈر', login: 'اپنے دکاندار اکاؤنٹ میں لاگ ان کریں', signIn: 'ایپ سے کیے گئے آرڈر دیکھنے کے لیے اپنے اکاؤنٹ میں لاگ ان کریں۔',
       loading: 'آرڈر کھل رہے ہیں…', empty: 'اس اکاؤنٹ سے کیے گئے آرڈر یہاں نظر آئیں گے۔',
       error: 'آرڈر نہیں کھل سکے۔ دوبارہ کوشش کریں۔', reload: 'آرڈر تازہ کریں', more: 'پرانے آرڈر دیکھیں',
-      receipt: 'ادائیگی کی رسید', track: 'پارسل ٹریک کریں', help: 'واٹس ایپ پر پوچھیں', message: 'ORDER STATUS',
+      receipt: 'ادائیگی کی رسید', bill: 'بل دیکھیں', track: 'پارسل ٹریک کریں', help: 'واٹس ایپ پر پوچھیں', message: 'ORDER STATUS',
       courier: 'کوریئر', paid: 'ادائیگی وصول ہو گئی', unpaid: 'ادائیگی باقی',
       status: {requested:'درخواست موصول', confirmed:'آرڈر موصول', packed:'پیک ہو گیا', shipped:'پارسل بھیج دیا', out_for_delivery:'ڈیلیوری کے لیے روانہ', delivered:'ڈیلیور ہو گیا', cancelled:'منسوخ'}
     }
@@ -101,7 +101,7 @@
       const actions = add(card, 'div', '', 'two');
       const tracking = courierLink(order.tracking_url);
       if (tracking) link(actions, w.track, tracking, true);
-      if (order.receipt_available) link(actions, w.receipt, './receipt.html?order=' + encodeURIComponent(order.id));
+      if (order.bill_available || order.receipt_available) link(actions, order.bill_available ? w.bill : w.receipt, './receipt.html?order=' + encodeURIComponent(order.id));
       const help = new URL('https://wa.me/917388111630');
       help.searchParams.set('text', w.message + ' ' + reference);
       link(actions, w.help, help.href, true);
@@ -110,7 +110,10 @@
   }
 
   function setOwner(next) {
-    if (next === owner) return;
+    if (next === owner) {
+      if (owner && !document.hidden) loadOrders();
+      return;
+    }
     owner = next;
     lookup++;
     loading = false;
@@ -136,14 +139,33 @@
     failure = false;
     draw();
     try {
-      const {data, error} = await sb.rpc('kgn_my_app_orders', {
-        p_before_at: last?.created_at || null, p_before_id: last?.id || null
-      });
-      if (active !== lookup) return;
-      if (error || !Array.isArray(data)) throw error || new Error('Order history failed');
-      canLoadMore = data.length > pageSize;
-      const page = data.slice(0, pageSize).filter(row => orderFormat.test(row.id));
-      orders = append ? orders.concat(page) : page;
+      const target = append ? pageSize : Math.max(pageSize, orders.length);
+      const refreshed = [];
+      let cursor = last;
+      do {
+        const {data, error} = await sb.rpc('kgn_my_app_orders', {
+          p_before_at: cursor?.created_at || null, p_before_id: cursor?.id || null
+        });
+        if (active !== lookup) return;
+        if (error || !Array.isArray(data)) throw error || new Error('Order history failed');
+        canLoadMore = data.length > pageSize;
+        const page = data.slice(0, pageSize).filter(row => row && orderFormat.test(row.id));
+        let billIds = new Set();
+        if (page.length) {
+          try {
+            const available = await sb.rpc('kgn_my_bill_availability', {p_order_ids: page.map(row => row.id)});
+            if (!available.error && Array.isArray(available.data) && available.data.every(value => typeof value === 'string' && orderFormat.test(value))) {
+              billIds = new Set(available.data);
+            }
+          } catch { /* Older deployments still show existing payment receipts. */ }
+          if (active !== lookup) return;
+        }
+        for (const row of page) refreshed.push({...row, bill_available: billIds.has(row.id)});
+        const next = page[page.length - 1];
+        if (!next || next.id === cursor?.id) break;
+        cursor = next;
+      } while (!append && canLoadMore && refreshed.length < target);
+      orders = append ? orders.concat(refreshed) : refreshed;
     } catch {
       if (active === lookup) failure = true;
     } finally {
@@ -171,6 +193,7 @@
     $('kgnMyOrdersRefresh').onclick = () => loadOrders();
     $('kgnMyOrdersOlder').onclick = () => loadOrders(true);
     document.addEventListener('kgn:retailer-profile', event => setOwner(event.detail?.user_id || ''));
+    document.addEventListener('kgn:orders-changed', () => {if (!document.hidden) loadOrders();});
 
     const apply = window.applyLang;
     window.applyLang = function (...args) {

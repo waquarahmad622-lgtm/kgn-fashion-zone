@@ -3,16 +3,19 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#b70d19"><meta name="robots" content="noindex,nofollow">
 <title>K.G.N. Fashion Zone · Secure Cloud Inventory V12</title>
-<link rel="icon" href="./icon-192.png"><link rel="stylesheet" href="./admin.css?v=34">
+<link rel="icon" href="./icon-192.png"><link rel="stylesheet" href="./admin.css?v=35">
 <script src="./mobile-compat.js?v=32" defer></script>
 <script src="./cloud-config.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-<script src="./admin.js?v=41" defer></script>
-<script src="./admin-bundles.js?v=34" defer></script>
-<script src="./admin-inventory-v25.js?v=25" defer></script>
-<script src="./admin-orders.js?v=46" defer></script>
+<script src="./hsn-presets.js?v=2" defer></script>
+<script src="./admin.js?v=46" defer></script>
+<script src="./admin-bundles.js?v=36" defer></script>
+<script src="./size-stock-ui.js?v=5" defer></script>
+<script src="./admin-inventory-v25.js?v=30" defer></script>
+<script src="./admin-orders.js?v=47" defer></script>
+<script src="./admin-bill-issue.js?v=3" defer></script>
 <script src="./cityreach-brand-v26.js?v=28" defer></script>
-<link rel="stylesheet" href="./retailer-access.css?v=46"><script src="./admin-retailers.js?v=47" defer></script>
+<link rel="stylesheet" href="./retailer-access.css?v=46"><script src="./admin-retailers.js?v=48" defer></script>
 </head><body>
 <header class="top"><img src="./logo.png" alt="K.G.N. logo"><div><strong>K.G.N. Fashion Zone</strong><small>SECURE CLOUD ADMIN</small></div><a href="./index.html">← ग्राहक ऐप</a></header>
 <main class="wrap">
@@ -42,6 +45,9 @@
   <form id="inventoryForm">
     <label for="invProduct">Product<select id="invProduct" required></select></label>
     <p class="inventory-balance">Current balance: <strong id="invCurrent">—</strong></p>
+    <div id="invSizeSummary" aria-live="polite" style="margin:8px 0"></div>
+    <div id="invSizeAllocate" hidden style="padding:12px;border:1px solid #ccc;border-radius:8px;margin:8px 0"><strong>Size-wise opening allocation</strong><p class="foot">Listed और reserved sizes की गिनती भरें; अन्य size जरूरत पर भरें (खाली = अभी नहीं गिना, 0 = गिनकर शून्य)। Inventory में size दर्ज करने से वह customer listing में नहीं आएगा। पहले से दर्ज कुल stock नहीं बदलेगा।</p><div id="invSizeCounts"></div><label>Physical count reference<input id="invSizeRef" maxlength="180" placeholder="Counted stock / supplier reference"></label><button type="button" id="invSizeSave" class="ghost">Save size-wise allocation</button></div>
+    <label id="invSizeField" hidden>Stock size<select id="invSize"></select></label>
     <div class="grid2"><label for="invAction">Action<select id="invAction"><option value="opening">Opening stock (first count)</option><option value="purchase">Stock received (+)</option><option value="sale">Sale / Dispatch (−)</option><option value="return">Return received (+)</option><option value="damage">Damaged / Lost (−)</option><option value="correction">Correction (set verified total)</option></select></label><label for="invQty"><span id="invQtyLabel">Quantity</span><input id="invQty" type="number" min="0" max="10000000" step="1" required inputmode="numeric" placeholder="Whole number"></label></div>
     <label for="invNote">Reference / reason (required for damage and correction)<textarea id="invNote" maxlength="240" rows="2" placeholder="e.g. received from supplier; invoice number, physical count"></textarea></label>
     <button id="invApply" class="primary full" type="submit">☁️ Apply secure stock change</button>
@@ -55,6 +61,17 @@
   <div class="grid3"><label>नाम — हिन्दी<input id="name_hi" maxlength="100" required></label><label>Name — English<input id="name_en" maxlength="100" required></label><label>نام — اردو<input id="name_ur" maxlength="100" required dir="rtl"></label></div>
   <div class="grid3"><label>विवरण — हिन्दी<textarea id="desc_hi" maxlength="300" rows="3"></textarea></label><label>Description — English<textarea id="desc_en" maxlength="300" rows="3"></textarea></label><label>تفصیل — اردو<textarea id="desc_ur" maxlength="300" rows="3" dir="rtl"></textarea></label></div>
   <div class="grid2"><label>SKU<input id="sku" maxlength="40" placeholder="KGN-001"></label><label>कैटेगरी<select id="category"><option value="ladies">Ladies</option><option value="gents">Gents</option><option value="kids">Kids</option></select></label></div>
+  <div id="hsnField" hidden>
+   <label id="hsnModeField" hidden>HSN कैसे दर्ज करें?<select id="hsnMode" disabled><option value="single">पूरे product का एक HSN</option><option value="parts">Set / Size-wise HSN</option></select></label>
+   <div id="hsnSingleFields"><label>आसान category चुनें — Kids Wear<select id="hsnPreset" aria-describedby="hsnHelp hsnPresetHelp" disabled><option value="">नाम से चुनें या नीचे Custom HSN भरें</option></select></label><label>HSN / Custom code — 4, 6 या 8 अंक<input id="hsn" inputmode="numeric" maxlength="8" pattern="[0-9]{4}([0-9]{2}){0,2}" list="hsnOptions" aria-describedby="hsnHelp hsnPresetHelp" placeholder="अपना 4/6/8-अंकीय HSN लिखें" disabled></label><p id="hsnPresetHelp" class="hint" aria-live="polite"></p></div>
+   <datalist id="hsnOptions"></datalist>
+   <div id="hsnPartsEditor" hidden>
+    <p class="hint">एक बेची जाने वाली यूनिट में हर garment का नाम, सही HSN और उसकी गिनती भरें। Size के अनुसार फर्क हो तो अलग समूह जोड़ें; चुने हुए Size का समूह “सभी Sizes” से पहले लागू होगा। Rate, order quantity और stock नहीं बदलेंगे। Mode बदलकर सेव करने पर पिछली HSN जानकारी बदल जाएगी।</p>
+    <div id="hsnPartGroups"></div><button id="addHsnGroup" type="button" class="ghost" disabled>＋ Size का HSN समूह जोड़ें</button>
+   </div>
+   <p id="hsnPartsUnavailable" class="hint" hidden>इस product की Set / Size-wise HSN जानकारी अभी edit नहीं हो सकती। बाकी बदलाव सेव करने पर मौजूदा HSN जानकारी सुरक्षित रहेगी। दोबारा Refresh करके जाँचें।</p>
+   <p id="hsnHelp" class="hint">6 मुख्य और 2 अतिरिक्त suggestions उपलब्ध हैं; कोई दूसरा HSN भी खुद भर सकते हैं। हर प्रोडक्ट का HSN supplier से पुष्टि करके भरें। Publish करने से पहले HSN ज़रूरी है; पुष्टि बाकी हो तो product को draft रखें। Composition Bill of Supply में GST अलग से नहीं लिया जाएगा।</p>
+  </div>
   <div class="grid3"><label>Wholesale Rate ₹<input id="rate" type="number" min="0" step="0.01" placeholder="Rate on enquiry"></label><label>Sale Rate ₹<input id="sale_rate" type="number" min="0" step="0.01" placeholder="Optional"></label><label>MOQ<input id="moq" type="number" min="1" max="100000" step="1" placeholder="Optional"></label></div>
   <div class="grid2"><label>Rate unit<select id="unit"><option value="piece">Piece</option><option value="set">Set</option><option value="dozen">Dozen</option></select></label><label>Stock Qty (managed in Inventory)<input id="stock_qty" type="number" readonly disabled placeholder="Use inventory panel"></label></div>
   <label for="photo">Catalogue photos · अधिकतम 4 फोटो<input id="photo" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="photoHelp"></label>

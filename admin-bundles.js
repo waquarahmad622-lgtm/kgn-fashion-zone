@@ -1,6 +1,7 @@
 /* KGN V22 corrected: size-wise wholesale listing and pricing. No credentials. */
 (()=>{'use strict';
 const SIZES=['0-0','16-18','20-20','20-24','26-30','32-34','32-36','38-40','32-32','20-30','22-32','28-32','32-40','34-36','S','M','L','XL','XXL','XXXL','4XL'];
+window.KGNListingSizes=Object.freeze([...SIZES]);
 const PACKS=[3,4,5,6];
 const $=id=>document.getElementById(id);
 if(!document.querySelector('link[data-kgn-pack-style]')){
@@ -16,6 +17,7 @@ function draw(){
   $('kgnPackButtons').innerHTML=PACKS.map(n=>`<button type="button" data-pack="${n}" class="kgn-chip ${packs.includes(n)?'selected':''}" aria-pressed="${packs.includes(n)}">📦 ${n} Piece</button>`).join('');
   $('kgnPackSummary').textContent='Sizes: '+(sizes.join(', ')||'None')+' · Bundles: '+(packs.join(', ')||'None');
   $('kgnSizeRates').innerHTML=sizes.map(v=>`<div class="kgn-price-edit"><strong>📏 ${v}</strong><label>Actual / Original ₹<input type="number" inputmode="decimal" min="0.01" max="99999999" step="0.01" data-original-size="${v}" value="${originalRates[v]??''}" placeholder="Optional" ${gallerySupported?'':'disabled'}></label><label>Selling / Discount ₹<input type="number" inputmode="decimal" min="0.01" max="99999999" step="0.01" required data-rate-size="${v}" value="${rates[v]??''}" placeholder="₹ प्रति Piece"></label></div>`).join('')||'<p class="kgn-help">पहले Size चुनें।</p>';
+  window.setHsnPartSizes?.(sizes);
   if(!gallerySupported)$('kgnSizeRates').insertAdjacentHTML('beforeend','<p class="hint">Original price और 4 photos के लिए database upgrade आवश्यक है। पुराने selling rates सुरक्षित हैं।</p>');
 }
 function mount(){
