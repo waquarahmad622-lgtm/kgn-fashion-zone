@@ -3,6 +3,12 @@ name: KGN release database gate
 on:
   push:
     branches: [codex/kgn-release-review-20261221]
+    paths:
+      - 'supabase/migrations/**'
+      - 'pending-migrations/size-inventory.sql'
+      - 'tests/fixtures/**'
+      - 'tests/release-database.py'
+      - '.github/workflows/kgn-release-database.yml'
   pull_request:
     paths:
       - 'supabase/migrations/**'
