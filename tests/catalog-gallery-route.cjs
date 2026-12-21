@@ -21,6 +21,10 @@ function localModule(file) {
 }
 const checkout = localModule('checkout.ts');
 const gallery = localModule('catalog-gallery.mjs');
+const senderSource = ts.transpileModule(fs.readFileSync(path.join(root,'catalog-card.ts'),'utf8'), {
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true,
+});
+assert.deepEqual((senderSource.diagnostics||[]).filter(x=>x.category===ts.DiagnosticCategory.Error),[]);
 const source = ts.transpileModule(fs.readFileSync(path.join(root,'index.ts'),'utf8'), {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true,
 });
@@ -32,6 +36,7 @@ const fixtureProduct = n => ({id:`00000000-0000-0000-0000-${String(n).padStart(1
 
 function setup(options={}) {
   const calls=[];
+  let eligibilityReads=0;
   const db={from(table){
     const call={table,filters:[]};calls.push(call);
     const query={
@@ -45,8 +50,8 @@ function setup(options={}) {
         try {
           if(options.throwTable===table)throw new Error('Synthetic database failure');
           const data=table==='kgn_whatsapp_pay_bot'?(options.bot===false?null:{id:true}):
-            table==='kgn_retailers'?(options.retailers??[{user_id:'fixture-user'}]):
-            table==='products'?(options.products??[fixtureProduct(1)]):undefined;
+            table==='kgn_retailers'?(typeof options.retailers==='function'?options.retailers(++eligibilityReads):(options.retailers??[{user_id:'fixture-user'}])):
+            table==='products'?(typeof options.products==='function'?options.products(call):(options.products??[fixtureProduct(1)])):undefined;
           assert.notEqual(data,undefined,'Unexpected database table');
           return Promise.resolve({data,error:options.errorTable===table?new Error('Synthetic error'):null}).then(resolve,reject);
         }catch(e){return Promise.reject(e).then(resolve,reject);}
@@ -57,23 +62,29 @@ function setup(options={}) {
   storage:{from(bucket){assert.equal(bucket,'public-catalogue');return {getPublicUrl(p){return {data:{publicUrl:'https://fixture.supabase.co/storage/v1/object/public/'+bucket+'/'+p}};}};}},
   rpc(){throw new Error('Gallery must not call a write, order or stock RPC');}};
   let handler;
+  const sender={exports:{}};
+  vm.runInNewContext(senderSource.outputText,{
+    exports:sender.exports,module:sender,AbortSignal,
+    require(name){assert.equal(name,'./checkout.ts');return checkout;},
+    fetch:options.providerFetch||(()=>{throw new Error('Provider requests forbidden in read-only gallery fixture');}),
+  });
   const m={exports:{}};
   vm.runInNewContext(source.outputText,{
     exports:m.exports,module:m,Response,URL,TextEncoder,crypto:webcrypto,AbortSignal,
-    Deno:{env:{get(name){return name==='SUPABASE_URL'?'https://fixture.supabase.co':'fixture-secret';}},serve(fn){handler=fn;}},
+    Deno:{env:{get(name){return name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='KGN_BOTBIZ_WORKSPACE_KEY'?(options.workspaceKey??'fixture-only-workspace-key'):'fixture-secret';}},serve(fn){handler=fn;}},
     require(name){
       if(name.startsWith('npm:@supabase/supabase-js@'))return {createClient:()=>db};
       if(name==='./checkout.ts')return {...checkout,signingKey:()=>Promise.resolve({})};
       if(name==='./catalog-gallery.mjs')return gallery;
       if(name==='./catalog-add.ts'||name==='./cart.ts')return {};
-      if(name==='./catalog-card.ts')return {sendCataloguePhoto(){throw new Error('Gallery must not send media');}};
+      if(name==='./catalog-card.ts')return sender.exports;
       throw new Error('Unexpected import '+name);
     },
     fetch(){throw new Error('Network forbidden in fixture');},
   },{filename:'kgn-chat-checkout/index.ts'});
   return {calls,async invoke(body={},extra={}){
     const method=extra.method||'POST';
-    const headers={'x-kgn-whatsapp-action':'catalog_gallery','x-kgn-whatsapp-key':'a'.repeat(64),'x-kgn-whatsapp-sender':'919000000000',...extra.headers};
+    const headers={'x-kgn-whatsapp-action':options.action||'catalog_gallery','x-kgn-whatsapp-key':'a'.repeat(64),'x-kgn-whatsapp-sender':'919000000000',...extra.headers};
     const response=await handler(new Request('https://fixture.invalid/gallery',{method,headers,
       ...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{})}));
     return {status:response.status,headers:response.headers,body:await response.json()};
@@ -86,7 +97,8 @@ function cleared(result){
   for(const [key,value] of Object.entries(gallery.emptyGalleryFields()))assert.deepEqual(result.body[key],serial(value),key+' must clear');
   assert.equal(result.headers.get('cache-control'),'no-store');
 }
-(async()=>{
+module.exports={setup,fixtureProduct,cleared};
+if(require.main===module)(async()=>{
   await check('approved contact receives exact rate, canonical product key and nested buttons',async()=>{
     const f=setup();const r=await f.invoke();
     assert.equal(r.status,200);assert.equal(r.body.state,'gallery_approved');

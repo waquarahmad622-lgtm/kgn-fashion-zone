@@ -12,6 +12,7 @@ const key = signingKey(serviceKey);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const blocked = 'थोक भाव और ऑर्डर मंज़ूर दुकानदारों के लिए हैं। अपने रजिस्टर WhatsApp नंबर से संदेश भेजें। दुकान की मंज़ूरी के लिए हमारी टीम से बात करें।';
 const temporary = 'ऑर्डर की जानकारी अभी नहीं मिल सकी। थोड़ी देर बाद दोबारा कोशिश करें।';
+const galleryUnavailable = 'कैटलॉग अभी पूरा नहीं खुल पाया। थोड़ी देर बाद सैंपल और कैटलॉग फिर चुनें।';
 const refresh = 'भाव, स्टॉक या पिछला चयन बदल गया है। डिज़ाइन, साइज़ और बंडल दोबारा चुनें।';
 function approvedRetailers(phone: string) {
   return db.from('kgn_retailers').select('user_id,contact_name,address,city')
@@ -88,8 +89,9 @@ async function applyCatalogVisibility(command: string, phone: string) {
 
 Deno.serve(async request => {
   const action = request.headers.get('x-kgn-whatsapp-action');
+  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send';
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, action === 'catalog_gallery' ? emptyGalleryFields() : {}, status);
+    reply(state, message, galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
   if (!/^[0-9a-f]{64}$/.test(secret)) return failure('unauthorized', temporary, 403);
@@ -118,8 +120,8 @@ Deno.serve(async request => {
     }
     if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
 
-    // Read-only photo manifest for the Sample & Catalogue flow. No message is sent here.
-    if (action === 'catalog_gallery') {
+    // The manifest remains read-only. Only the explicit gallery_send action sends media.
+    if (galleryAction) {
       const cursor = body.cursor ?? '';
       if (typeof cursor !== 'string' || (cursor !== '' && cursor !== 'page:start' &&
           !(cursor.startsWith('page:') && uuid.test(cursor.slice(5))))) {
@@ -139,6 +141,28 @@ Deno.serve(async request => {
       if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
       const gallery = buildGalleryResponse(data, approved, (path: string) =>
         db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
+      if (action === 'gallery_send') {
+        const workspaceKey = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
+        // Incomplete/invalid media never becomes a successful catalogue action.
+        if (!workspaceKey || !gallery.fields.card_count || gallery.fields.missing_photo_count) {
+          return failure('gallery_error', galleryUnavailable);
+        }
+        for (const card of gallery.fields.cards) {
+          // Stop if approval is revoked while a priced batch is being sent.
+          // Guest captions were built without selecting any price columns.
+          const current = await approvedRetailers(phone);
+          if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
+            return failure('gallery_error', galleryUnavailable);
+          }
+          const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, card.caption);
+          // A timeout may already have reached the provider: never retry a photo.
+          if (!accepted) return failure('gallery_error', galleryUnavailable);
+        }
+        const current = await approvedRetailers(phone);
+        if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
+          return failure('gallery_error', galleryUnavailable);
+        }
+      }
       return reply(gallery.state, gallery.message, gallery.fields);
     }
 

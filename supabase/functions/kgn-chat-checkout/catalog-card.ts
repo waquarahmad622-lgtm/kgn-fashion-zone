@@ -37,7 +37,8 @@ export async function sendCataloguePhoto(key: string | undefined, phone: string,
       body: JSON.stringify({ channelId, to: '91' + phone, type: 'image', url, caption }),
     });
     const payload = await res.json();
-    return res.ok && payload?.success === true && typeof payload.data?.messages?.[0]?.id === 'string';
+    const messageId = payload?.data?.messages?.[0]?.id;
+    return res.ok && payload?.success === true && typeof messageId === 'string' && messageId.trim().length > 0;
   } catch {
     return false;
   }

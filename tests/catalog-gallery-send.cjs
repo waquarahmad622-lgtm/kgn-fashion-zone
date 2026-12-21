@@ -1,0 +1,94 @@
+// Real HTTP handler and existing media helper, with a local fetch stub only.
+// No HTTP request, customer message, order or payment is made by this suite.
+const assert=require('node:assert/strict');
+const {setup,fixtureProduct,cleared}=require('./catalog-gallery-route.cjs');
+const products=[1,2,3,4,5].map(fixtureProduct);
+const accepted=()=>({ok:true,json:async()=>({success:true,data:{messages:[{id:'fixture-message-id'}]}})});
+function provider(result=()=>accepted()){
+  const calls=[];let active=0,maxActive=0;
+  return {calls,get maxActive(){return maxActive;},fetch:async(url,args)=>{
+    assert.equal(url,'https://app.botbiz.io/api/workspace/v1/whatsapp/message/send');
+    assert.equal(args.method,'POST');assert.equal(args.redirect,'error');assert.ok(args.signal instanceof AbortSignal);
+    assert.equal(args.headers['X-API-Key'],'fixture-only-workspace-key');
+    const body=JSON.parse(args.body);assert.equal(body.channelId,'ec6c58cc-28a0-4420-b142-6523cd54a2af');assert.equal(body.to,'919000000000');assert.equal(body.type,'image');
+    assert.match(body.url,/^https:\/\/fixture\.supabase\.co\/storage\/v1\/object\/public\/public-catalogue\/products\/fixture-\d\.jpg$/);
+    calls.push(body);active++;maxActive=Math.max(maxActive,active);
+    try{await new Promise(resolve=>setImmediate(resolve));return await result(calls.length);}finally{active--;}
+  }};
+}
+let passed=0;
+async function check(name,fn){await fn();passed++;console.log('PASS '+name);}
+function sendFixture(p,options={}){return setup({action:'gallery_send',products,providerFetch:p.fetch,...options});}
+(async()=>{
+  await check('approved gallery uses existing provider contract sequentially and accepts at most four covers',async()=>{
+    const p=provider(),r=await sendFixture(p).invoke();assert.equal(r.body.state,'gallery_approved');assert.equal(p.calls.length,4);assert.equal(p.maxActive,1);
+    assert.deepEqual(p.calls.map(x=>x.url.match(/fixture-(\d)/)[1]),['1','2','3','4']);
+    assert.ok(p.calls.every(x=>x.caption.includes('₹135.00')));assert.equal(r.body.order_button,'WhatsApp पर ऑर्डर');assert.equal(r.body.next_cursor,'page:'+products[3].id);
+  });
+  await check('guest ignores body approval/phone, never selects rates and sends only public covers',async()=>{
+    const p=provider(),f=sendFixture(p,{retailers:[]}),r=await f.invoke({approved:true,phone:'7999999999'});
+    assert.equal(r.body.state,'gallery_registration');assert.equal(p.calls.length,4);assert.ok(p.calls.every(x=>!/[₹]|135|size_rates|private/.test(x.caption)));
+    assert.equal(f.calls.find(x=>x.table==='products').columns,'id,public_image_paths');assert.equal(r.body.order_button,'');assert.match(r.body.registration_url,/retailer=register$/);
+  });
+  await check('ambiguous approval remains guest with no rate columns',async()=>{
+    const p=provider(),f=sendFixture(p,{retailers:[{user_id:'one'},{user_id:'two'}]}),r=await f.invoke();assert.equal(r.body.state,'gallery_registration');assert.equal(f.calls.find(x=>x.table==='products').columns,'id,public_image_paths');assert.ok(p.calls.every(x=>!x.caption.includes('₹')));
+  });
+  for(const [name,extra,options] of [
+    ['missing authentication',{headers:{'x-kgn-whatsapp-key':''}},{}],
+    ['rejected authentication',{}, {bot:false}],
+    ['invalid sender',{headers:{'x-kgn-whatsapp-sender':''}},{}],
+    ['wrong method',{method:'GET'},{}],
+  ])await check(name+' cannot send or keep mapped gallery fields',async()=>{const p=provider(),r=await sendFixture(p,options).invoke({},extra);assert.equal(p.calls.length,0);cleared(r);});
+  await check('revocation before first photo stops all priced media',async()=>{
+    const p=provider(),r=await sendFixture(p,{retailers:n=>n===1?[{user_id:'owner'}]:[]}).invoke();assert.equal(r.body.state,'gallery_error');assert.equal(p.calls.length,0);cleared(r);
+  });
+  await check('revocation after one accepted photo stops remaining photos and actions',async()=>{
+    const p=provider(),r=await sendFixture(p,{retailers:n=>n<=2?[{user_id:'owner'}]:[]}).invoke();assert.equal(p.calls.length,1);assert.equal(r.body.state,'gallery_error');cleared(r);
+  });
+  await check('approval lookup failure sends nothing',async()=>{
+    const p=provider(),r=await sendFixture(p,{errorTable:'kgn_retailers'}).invoke();assert.equal(p.calls.length,0);cleared(r);
+  });
+  await check('lookup exception during batch stops after prior accepted photo',async()=>{
+    const p=provider(),r=await sendFixture(p,{retailers:n=>{if(n===3)throw Error('Synthetic lookup failure');return [{user_id:'owner'}];}}).invoke();assert.equal(p.calls.length,1);cleared(r);
+  });
+  for(const [name,fail] of [
+    ['non-success payload',()=>({ok:true,json:async()=>({success:false})})],
+    ['HTTP failure',()=>({ok:false,json:async()=>({success:true,data:{messages:[{id:'fixture'}]}})})],
+    ['missing provider message id',()=>({ok:true,json:async()=>({success:true,data:{messages:[]}})})],
+    ['empty provider message id',()=>({ok:true,json:async()=>({success:true,data:{messages:[{id:''}]}})})],
+    ['blank provider message id',()=>({ok:true,json:async()=>({success:true,data:{messages:[{id:'   '}]}})})],
+    ['invalid provider JSON',()=>({ok:true,json:async()=>{throw Error('Synthetic JSON failure')}})],
+    ['timeout or ambiguous transport',()=>{throw Error('Synthetic timeout')}],
+  ])await check(name+' stops on first unaccepted photo without retry or successful actions',async()=>{
+    const p=provider(n=>n===1?accepted():fail()),r=await sendFixture(p).invoke();assert.equal(p.calls.length,2);assert.equal(r.body.state,'gallery_error');cleared(r);
+  });
+  await check('final approval revocation suppresses actions even when four photos were accepted',async()=>{
+    const p=provider(),r=await sendFixture(p,{retailers:n=>n<6?[{user_id:'owner'}]:[]}).invoke();assert.equal(p.calls.length,4);assert.equal(r.body.state,'gallery_error');cleared(r);
+  });
+  for(const [name,options] of [
+    ['missing sender configuration',{workspaceKey:''}],
+    ['missing safe public cover',{products:[{...fixtureProduct(1),public_image_paths:[],image_paths:['products/private.jpg']}]}],
+    ['empty catalogue',{products:[]}],
+  ])await check(name+' fails before sending',async()=>{const p=provider(),r=await sendFixture(p,options).invoke();assert.equal(p.calls.length,0);assert.equal(r.body.state,'gallery_error');cleared(r);});
+  await check('catalog_gallery remains read-only with the same provider configured',async()=>{
+    const p=provider(),r=await sendFixture(p,{action:'catalog_gallery'}).invoke();assert.equal(r.body.state,'gallery_approved');assert.equal(p.calls.length,0);
+  });
+  await check('manual next page uses the returned cursor and refreshes revoked approval before sending',async()=>{
+    let approved=true;const all=[1,2,3,4,5,6].map(fixtureProduct),p=provider();
+    const f=sendFixture(p,{retailers:()=>approved?[{user_id:'owner'}]:[],products:query=>{
+      const after=query.filters.find(x=>x[0]==='gt')?.[2]||'';
+      return all.filter(x=>x.id>after).slice(0,query.limit);
+    }});
+    const first=await f.invoke();assert.equal(first.body.state,'gallery_approved');assert.equal(p.calls.length,4);
+    assert.equal(f.calls.filter(x=>x.table==='products').length,1,'No automatic next-page request');
+    approved=false;const second=await f.invoke({cursor:first.body.next_cursor});
+    assert.equal(second.body.state,'gallery_registration');assert.equal(second.body.next_cursor,'');assert.equal(p.calls.length,6);
+    assert.ok(p.calls.slice(4).every(x=>!x.caption.includes('₹')));
+    const queries=f.calls.filter(x=>x.table==='products');assert.equal(queries[1].columns,'id,public_image_paths');
+    assert.deepEqual(queries[1].filters,[['eq','published',true],['gt','id',all[3].id]]);
+  });
+  await check('a separate deliberate request reads current catalogue and can send again; no exactly-once claim',async()=>{
+    const p=provider(),f=sendFixture(p);await f.invoke();await f.invoke();assert.equal(p.calls.length,8);assert.equal(f.calls.filter(x=>x.table==='products').length,2);
+  });
+  console.log(`${passed}/${passed} gallery send fixture checks passed; zero real provider calls`);
+})().catch(error=>{console.error(error);process.exitCode=1;});
