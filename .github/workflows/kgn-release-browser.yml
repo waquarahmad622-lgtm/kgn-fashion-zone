@@ -41,7 +41,6 @@ jobs:
       - name: Ensure Hindi text has a real font
         run: |
           if ! fc-match -f '%{family}\n' 'Noto Sans Devanagari' | grep -q 'Noto Sans Devanagari'; then
-            sudo apt-get update -qq
             sudo apt-get install -y fonts-noto-core
           fi
           fc-match -f '%{family}\n' 'Noto Sans Devanagari'
