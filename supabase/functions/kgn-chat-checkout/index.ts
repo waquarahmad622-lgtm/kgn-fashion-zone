@@ -1,0 +1,427 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
+import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
+import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
+import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
+import { buildGalleryResponse, emptyGalleryFields } from './catalog-gallery.mjs';
+import { basketOptions, basketRemovalOptions, basketRemovalPage, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
+
+const url = Deno.env.get('SUPABASE_URL')!;
+const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+const key = signingKey(serviceKey);
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const blocked = 'थोक भाव और ऑर्डर मंज़ूर दुकानदारों के लिए हैं। अपने रजिस्टर WhatsApp नंबर से संदेश भेजें। दुकान की मंज़ूरी के लिए हमारी टीम से बात करें।';
+const temporary = 'ऑर्डर की जानकारी अभी नहीं मिल सकी। थोड़ी देर बाद दोबारा कोशिश करें।';
+const galleryUnavailable = 'कैटलॉग अभी पूरा नहीं खुल पाया। थोड़ी देर बाद सैंपल और कैटलॉग फिर चुनें।';
+const refresh = 'भाव, स्टॉक या पिछला चयन बदल गया है। डिज़ाइन, साइज़ और बंडल दोबारा चुनें।';
+function approvedRetailers(phone: string) {
+  return db.from('kgn_retailers').select('user_id,contact_name,address,city')
+    .eq('phone', phone).eq('status', 'approved').limit(2);
+}
+
+async function readSizeStock(ids: string[]) {
+  const { data, error } = await db.rpc('kgn_size_stock_whatsapp', { p_ids: ids });
+  if (error) return null;
+  return readSizeStockRows(data, ids);
+}
+
+async function findPublishedProduct(productKey: string) {
+  const id = listingProductId(productKey);
+  const result = await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty,public_image_paths')
+    .eq('published', true)
+    .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
+  if (result.error || !result.data) return result;
+  const stock = await readSizeStock([result.data.id]);
+  const summary = stock?.get(result.data.id);
+  if (!summary) return { data: null, error: new Error('Stock unavailable') };
+  return { data: { ...result.data, size_stock: summary }, error: null };
+}
+
+function cartProductIds(rows: Row[]) {
+  return [...new Set(rows.map(row => listingProductId(row.sku)).filter((id): id is string => !!id))];
+}
+
+async function priceCart(rows: Row[]) {
+  const ids = cartProductIds(rows);
+  if (!ids.length) return;
+  const {data,error}=await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
+    .eq('published',true).in('id',ids);
+  if (error) return;
+  const stock = await readSizeStock(ids);
+  if (!stock || data.some(product => !stock.has(product.id))) return;
+  return resolveRows(new Map(data.map(product=>[listingProductKey(product.id),{...product,size_stock:stock.get(product.id)}])),rows);
+}
+
+function reply(state: string, message: string, fields: Record<string, unknown> = {}, status = 200) {
+  return Response.json({ state, message, quote_token: '', payment_url: '', order_id: '', ...fields }, {
+    status, headers: { 'Cache-Control': 'no-store' },
+  });
+}
+
+function allowedPaymentURL(raw: unknown) {
+  if (typeof raw !== 'string') return '';
+  try {
+    const target = new URL(raw);
+    if (target.protocol !== 'https:' || target.username || target.password || target.port) return '';
+    return ['rzp.io', 'rzp.pay', 'razorpay.com'].some(domain => target.hostname === domain || target.hostname.endsWith(`.${domain}`)) ? target.href : '';
+  } catch { return ''; }
+}
+
+async function applyCatalogVisibility(command: string, phone: string) {
+  if (phone !== '7905275441') return 'यह विकल्प इस नंबर के लिए उपलब्ध नहीं है।';
+  const parts = /^(DIKHAO|HATAO) +([a-z0-9][a-z0-9 ._-]{0,39})$/i.exec(command);
+  if (!parts) return 'डिज़ाइन दिखाने के लिए DIKHAO और हटाने के लिए HATAO के बाद सही SKU लिखें।';
+  const sku = parts[2];
+  const { data, error } = await db.rpc('kgn_apply_whatsapp_catalog_visibility', {
+    p_phone: phone, p_sku: sku, p_published: parts[1].toUpperCase() === 'DIKHAO',
+  });
+  const messages: Record<string, string> = {
+    locked: 'एडमिन पैनल में लॉगिन करके WhatsApp कैटलॉग की 15 मिनट की अनुमति चालू करें।',
+    missing: 'इस SKU का प्रोडक्ट नहीं मिला। एडमिन पैनल में SKU जाँचें।',
+    duplicate: 'यह SKU एक से ज़्यादा प्रोडक्ट में है। एडमिन पैनल में अलग SKU दें।',
+    photo_required: 'लिस्टिंग दिखाने से पहले KGN ADD से कम से कम एक Original फ़ोटो जोड़ें।',
+    hsn_required: 'Publish से पहले सही HSN दर्ज करें। KGN LISTING में HSN भेजकर आइटम के नाम और शर्तें देखें।',
+    listed: `${sku} अब K.G.N. ऐप और WhatsApp कैटलॉग में दिखेगा।`,
+    hidden: `${sku} को K.G.N. ऐप और WhatsApp कैटलॉग से हटा दिया गया है।`,
+  };
+  return error ? temporary : (messages[data as string] || temporary);
+}
+
+Deno.serve(async request => {
+  const action = request.headers.get('x-kgn-whatsapp-action');
+  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send';
+  const failure = (state: string, message: string, status = 200) =>
+    reply(state, message, galleryAction ? emptyGalleryFields() : {}, status);
+  if (request.method !== 'POST') return failure('unavailable', temporary, 405);
+  const secret = request.headers.get('x-kgn-whatsapp-key') || '';
+  if (!/^[0-9a-f]{64}$/.test(secret)) return failure('unauthorized', temporary, 403);
+  const adminAction = action === 'catalog_admin' || action === 'catalog_add' || action === 'catalog_admin_menu';
+  const bodyLimit = adminAction ? 12288 : 4096;
+  if (Number(request.headers.get('content-length')) > bodyLimit) return failure('invalid', refresh, 413);
+
+  try {
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
+    const { data: bot, error: botError } = await db.from('kgn_whatsapp_pay_bot').select('id').eq('id', true).eq('key_digest', digest).maybeSingle();
+    if (botError || !bot) return failure('unauthorized', temporary, 403);
+    const raw = await request.text();
+    if (raw.length > bodyLimit) return failure('invalid', refresh, 413);
+    let body;
+    try { body = JSON.parse(raw); } catch { return failure('invalid', refresh, 400); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return failure('invalid', refresh, 400);
+    // Botbiz passes its own contact identity in a separate header. Free-text input only lives in the body.
+    const phone = phoneNumber(request.headers.get('x-kgn-whatsapp-sender'));
+    if (!phone) return failure('approval_required', blocked);
+    if (action === 'catalog_admin') {
+      const details = body.details || request.headers.get('x-kgn-catalog-command');
+      return reply('catalog_admin', await manageListing(db, phone, details, command => applyCatalogVisibility(command, phone)));
+    }
+    if (action === 'catalog_admin_menu') {
+      return reply('catalog_admin', await manageAdminMenu(db, phone, body, command => applyCatalogVisibility(command, phone)));
+    }
+    if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
+
+    // The manifest remains read-only. Only the explicit gallery_send action sends media.
+    if (galleryAction) {
+      const cursor = body.cursor ?? '';
+      if (typeof cursor !== 'string' || (cursor !== '' && cursor !== 'page:start' &&
+          !(cursor.startsWith('page:') && uuid.test(cursor.slice(5))))) {
+        return failure('gallery_error', refresh, 400);
+      }
+      const eligibility = await approvedRetailers(phone);
+      if (eligibility.error || !Array.isArray(eligibility.data)) {
+        return failure('gallery_error', temporary, 503);
+      }
+      const approved = eligibility.data.length === 1;
+      // Guests do not even select the rate or original-photo columns.
+      let query = db.from('products').select(approved
+        ? 'id,sku,name_hi,name_en,unit,size_options,size_rates,public_image_paths'
+        : 'id,public_image_paths').eq('published', true).order('id').limit(5);
+      if (cursor.startsWith('page:') && uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
+      const gallery = buildGalleryResponse(data, approved, (path: string) =>
+        db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
+      if (action === 'gallery_send') {
+        const workspaceKey = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
+        // Incomplete/invalid media never becomes a successful catalogue action.
+        if (!workspaceKey || !gallery.fields.card_count || gallery.fields.missing_photo_count) {
+          return failure('gallery_error', galleryUnavailable);
+        }
+        for (const card of gallery.fields.cards) {
+          // Stop if approval is revoked while a priced batch is being sent.
+          // Guest captions were built without selecting any price columns.
+          const current = await approvedRetailers(phone);
+          if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
+            return failure('gallery_error', galleryUnavailable);
+          }
+          const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, card.caption);
+          // A timeout may already have reached the provider: never retry a photo.
+          if (!accepted) return failure('gallery_error', galleryUnavailable);
+        }
+        const current = await approvedRetailers(phone);
+        if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
+          return failure('gallery_error', galleryUnavailable);
+        }
+      }
+      return reply(gallery.state, gallery.message, gallery.fields);
+    }
+
+    if (action === 'catalog_card') {
+      const sku = body.sku;
+      if (!validProductKey(sku)) return reply('catalog_notice', refresh);
+      const [{ data: product, error }, eligibility] = await Promise.all([
+        findPublishedProduct(sku), approvedRetailers(phone),
+      ]);
+      if (error || eligibility.error) return reply('catalog_notice', temporary);
+      if (!product) return reply('catalog_notice', refresh);
+      const approved = eligibility.data.length === 1;
+      const { caption, cover } = catalogueCard(product, approved);
+      const canOrder = approved && listVariants(sku, product).length > 0;
+      const state = canOrder ? 'catalog_approved' : approved ? 'catalog_notice' : 'catalog_registration';
+      const hint = canOrder ? 'साइज़ और पीस चुनकर WhatsApp पर ऑर्डर दें।'
+        : approved ? 'इस डिज़ाइन के WhatsApp ऑर्डर के लिए हमारी टीम से बात करें।'
+        : 'थोक भाव और ऑर्डर की सुविधा के लिए अपनी दुकान का रजिस्ट्रेशन करें। मंज़ूरी के बाद रजिस्टर WhatsApp नंबर से लौटें।';
+      const key = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
+      const publicUrl = cover ? db.storage.from('public-catalogue').getPublicUrl(cover).data.publicUrl : '';
+      if (body.preview === true) return reply(state, caption + '\n\n' + hint, { has_photo: !!cover, sender_configured: !!key });
+      const sent = await sendCataloguePhoto(key, phone, publicUrl, caption);
+      return reply(state, sent ? hint : caption + '\n\n' + hint);
+    }
+
+    if (action === 'catalog') {
+      const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
+        ? body.cursor.slice(5) : '';
+      let query = db.from('products').select('id,sku,name_hi,name_en')
+        .eq('published', true).order('id').limit(10);
+      if (uuid.test(cursor)) query = query.gt('id', cursor);
+      const { data, error } = await query;
+      if (error) return reply('unavailable', temporary, {}, 503);
+      const rows = data.slice(0, 9).map(product => {
+        const title = (product.name_hi || product.name_en || product.sku || 'डिज़ाइन').trim() || 'डिज़ाइन';
+        const code = product.sku?.trim();
+        return {
+          id: listingProductKey(product.id),
+          name: Array.from(title).slice(0, 24).join(''),
+          description: code ? Array.from(code + ' · ' + title).slice(0, 72).join('') : '',
+        };
+      });
+      if (data.length > 9) {
+        rows.push({ id: 'page:' + data[8].id, name: 'अगले डिज़ाइन देखें', description: 'कैटलॉग का अगला पेज खोलें' });
+      } else if (uuid.test(cursor) || rows.length === 0) {
+        rows.push({ id: 'page:start', name: rows.length ? 'शुरू से देखें' : 'कैटलॉग फिर देखें',
+          description: rows.length ? 'पहला पेज खोलें' : 'इस पेज पर अभी कोई डिज़ाइन नहीं है' });
+      }
+      return reply('catalog', '', { data: rows });
+    }
+
+    if (action === 'sizes' || action === 'variants') {
+      const sku = body.sku;
+      if (!validProductKey(sku)) return reply('invalid', refresh, { data: [] });
+      const [{ data: product, error }, eligible] = await Promise.all([
+        findPublishedProduct(sku),
+        action === 'variants' ? approvedRetailers(phone) : null,
+      ]);
+      if (error || eligible?.error) return reply('unavailable', temporary, { data: [] }, 503);
+      if (!product) return reply('invalid', refresh, { data: [] });
+      const showRates = eligible?.data?.length === 1;
+      const options = listVariants(sku, product, typeof body.size === 'string' ? body.size : undefined, showRates);
+      const data = action === 'sizes'
+        ? product.size_options.filter((size: string) => options.some(item => item.id.startsWith(`${sku}_${size}_`)))
+          .map((size: string) => ({ id: size, name: `साइज़ ${size}` }))
+        : options;
+      return reply(action, '', { data: data.slice(0, 10) });
+    }
+
+    const [eligible, commerce] = await Promise.all([
+      approvedRetailers(phone),
+      db.from('kgn_commerce_settings').select('policy_version,orders_enabled,online_enabled,direct_checkout_enabled,phone_verification_required').eq('id', 1).single(),
+    ]);
+    if (eligible.error || commerce.error) return reply('unavailable', temporary, {}, 503);
+    if (eligible.data.length !== 1) return reply('approval_required', blocked);
+    const retailer = eligible.data[0];
+    if (action === 'delivery_status') {
+      const {data,error} = await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
+        .eq('phone',phone).eq('status','confirmed').eq('payment_status','paid')
+        .eq('whatsapp_delivery_pending',true).limit(1);
+      if (error) return reply('unavailable',temporary,{},503);
+      if (data.length) return reply('delivery_ready','');
+      return reply('delivery_pending','इस नंबर पर पूरा डिलीवरी पता बाकी वाला भुगतान अभी नहीं मिला। भुगतान की पुष्टि मिलने पर «डिलीवरी पता» फिर भेजें।');
+    }
+    if (action === 'delivery_submit') {
+      const delivery = deliveryInput(body.details);
+      const example = 'मोबाइल | पूरा पता | शहर | पिन भेजें। उदाहरण: 7900000000 | दुकान 12, खान मार्केट, बरदहिया बाज़ार | खलीलाबाद | 272175।';
+      if (!delivery) return reply('delivery_retry', 'जानकारी सही क्रम में भेजें। ' + example);
+      const {data, error} = await db.rpc('kgn_set_whatsapp_delivery', {
+        p_retailer:retailer.user_id,p_sender:phone,p_order_suffix:delivery.suffix,p_address:delivery.address,
+        p_city:delivery.city,p_pin:delivery.pin,p_delivery_phone:delivery.phone,
+      });
+      if (error) return reply('delivery_retry', temporary);
+      if (data?.status==='delivery_saved') return reply('delivery_saved','ऑर्डर '+data.order+' का डिलीवरी पता और मोबाइल नंबर सेव हो गए।');
+      if (data?.status==='choose_order') return reply('delivery_retry','एक से ज़्यादा भुगतान किए हुए ऑर्डर हैं। रसीद में दिया ऑर्डर कोड पहले लिखें। ऑर्डर कोड | '+example);
+      return reply('delivery_pending','इस नंबर पर डिलीवरी पता बाकी वाला भुगतान अभी दर्ज नहीं मिला। भुगतान की पुष्टि आने पर «डिलीवरी पता» भेजें।');
+    }
+    const config = commerce.data;
+    if (!config.orders_enabled || !config.online_enabled || !config.direct_checkout_enabled || config.phone_verification_required) {
+      return reply('unavailable', 'चैट में ऑनलाइन ऑर्डर अभी उपलब्ध नहीं है। हमारी टीम से बात करें।');
+    }
+    const buyerName = retailer.contact_name?.trim() || '';
+    const address = retailer.address?.trim() || '';
+    const city = retailer.city?.trim() || '';
+    if (buyerName.length < 2 || buyerName.length > 100 || address.length < 10 || address.length > 500 || city.length < 2 || city.length > 100) {
+      return reply('address_required', 'रजिस्टर दुकान का डिलीवरी पता पूरा करने के लिए हमारी टीम से बात करें।');
+    }
+
+    const addressDigest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([buyerName, address, city])))));
+    const shopper = `${retailer.user_id}:${phone}:${addressDigest}`;
+    const policy = config.policy_version;
+    const now = Math.floor(Date.now() / 1000);
+    if (action==='cart_options' || action==='cart_add') {
+      const sku=body.sku;
+      if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
+      let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
+      if (cart) {
+        const usedToken=await checkoutKey(await key,shopper,cart);
+        const digest=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(usedToken))));
+        const used=await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
+          .eq('tracking_hash','\\x'+digest).maybeSingle();
+        if (used.error) return reply('unavailable',temporary,{data:[]});
+        if (used.data) cart=undefined;
+      }
+      const removalPage = basketRemovalPage(body.choice);
+      if (action==='cart_options') {
+        if (cart && removalPage !== undefined) {
+          const { data } = await db.from('products').select('id,sku,name_hi,name_en').in('id', cartProductIds(cart.rows));
+          const products = new Map((data ?? []).map(product => [listingProductKey(product.id), product]));
+          return reply('cart_options', '', {data: basketRemovalOptions(cart, products, removalPage)});
+        }
+        const {data:product,error}=await findPublishedProduct(sku);
+        if (error || (!product && !cart)) return reply('invalid',refresh,{data:[]});
+        return reply('cart_options','',{data:basketOptions(sku,product ?? undefined,cart,body.choice)});
+      }
+
+      const token=cart?body.cart:'';
+      const prompt='और साइज़ या डिज़ाइन जोड़ें, कोई आइटम हटाएँ या एक साथ बिल देखें।';
+      if (removalPage !== undefined) {
+        return cart
+          ? reply('cart_open', 'नीचे का मेन्यू खोलकर वह आइटम और साइज़ चुनें जिसे आप हटाना चाहते हैं।', {cart_token: token})
+          : reply('cart_open', 'कार्ट खाली है। साइज़ और पीस चुनें।', {cart_token: 'cleared'});
+      }
+      if (typeof body.choice === 'string' && body.choice.startsWith('cart:remove:')) {
+        const rows = cart && basketWithoutRow(cart, body.choice);
+        if (!rows) {
+          return reply('cart_open', cart ? 'यह आइटम अब कार्ट में नहीं है।' : 'कार्ट खाली है। साइज़ और पीस चुनें।',
+            {cart_token: token || 'cleared'});
+        }
+        if (!rows.length) return reply('cart_open', 'आख़िरी आइटम हट गया। कार्ट अब खाली है।', {cart_token: 'cleared'});
+        const bill = await priceCart(rows);
+        const summary = bill ? basketSummary(bill) : 'बाकी आइटम कार्ट में हैं। उनमें से कुछ की उपलब्धता बदल गई है।';
+        const updated = await issueBasket(await key, shopper, policy, rows, now);
+        return reply('cart_open', 'चुना हुआ आइटम हट गया।\n\n' + summary + '\n\n' + prompt, {cart_token: updated});
+      }
+      if (body.choice==='cart:clear') return reply('cart_open','कार्ट खाली है। फिर से साइज़ और पीस चुनें।',{cart_token:'cleared'});
+      if (body.choice==='cart:designs') return reply('cart_designs','अगला डिज़ाइन चुनें।',{cart_token:token});
+      if (body.choice === 'cart:back' || (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice))) {
+        const current = cart ? await priceCart(cart.rows) : undefined;
+        return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:token});
+      }
+      if (body.choice==='cart:bill') {
+        if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});
+        const bill=await priceCart(cart.rows);
+        if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
+        const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
+        const lines=bill.lines.map(row=>row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
+        return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
+          '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
+          '\nऑर्डर की पुष्टि के लिए 10 मिनट के भीतर यही कोड भेजें: '+confirmationCode(billToken)].join('\n'),{quote_token:billToken,cart_token:token});
+      }
+      const row=rowFromVariant(sku,body.choice);
+      if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
+      const {data:product,error}=await findPublishedProduct(sku);
+      if (error || !product) return reply('cart_open',refresh,{cart_token:token});
+      row.sku=listingProductKey(product.id);
+      const sameSize=(r:Row)=>r.sku===row.sku&&r.size===row.size;
+      const rows=[...(cart?.rows??[]).filter(r=>!sameSize(r)),row].sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size));
+      const bill=await priceCart(rows);
+      if (!bill) return reply('cart_open','चुना माल अभी उपलब्ध नहीं है या कार्ट की सीमा पूरी हो गई है। दूसरा विकल्प चुनें।',{cart_token:token});
+      const same=cart?.rows.some(r=>sameSize(r)&&r.pack===row.pack&&r.pieces===row.pieces);
+      return reply('cart_open',basketSummary(bill)+'\n\n'+prompt,
+        {cart_token:same?token:await issueBasket(await key,shopper,policy,rows,now)});
+    }
+
+    const confirmed = action === 'confirm' && typeof body.confirmation === 'string' && typeof body.quote_token === 'string' &&
+      body.confirmation.trim().toUpperCase() === confirmationCode(body.quote_token);
+    const multi = confirmed ? await readBasket(await key,shopper,policy,body.quote_token,now,'bill') : undefined;
+    const quote = confirmed && !multi ? await verifyQuote(await key, shopper, policy, body.quote_token, now) : undefined;
+    const selection = action === 'quote' ? selectionFrom(body.variant, body.delivery) : quote;
+    if (!selection && !multi) return reply('invalid', refresh);
+
+    if (selection && !quote && !multi) {
+      const { data: product, error: productError } = await findPublishedProduct(selection.sku);
+      if (productError) return reply('unavailable', temporary, {}, 503);
+      const price = product && pricedSelection(product, selection);
+      if (!product || !price) return reply('invalid', refresh);
+      const quoteToken = await signQuote(await key, shopper, policy, selection, price.subtotal, now);
+      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
+    }
+
+    // The existing checkout owns stock reservation, repricing, deduplication and payment reconciliation.
+    const order = multi ?? quote;
+    const subtotal = order?.subtotal;
+    if (!order || !subtotal) return reply('invalid',refresh);
+    const privateToken = await checkoutKey(await key, shopper, order);
+    const trackingHash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(privateToken))));
+    const { data: existing, error: existingError } = await db.from('kgn_orders').select('id,order_number')
+      .eq('tracking_hash', `\\x${trackingHash}`).eq('retailer_user_id', retailer.user_id).eq('phone', phone)
+      .eq('subtotal_paise', subtotal).maybeSingle();
+    if (existingError) return reply('unavailable', temporary, {}, 503);
+    let orderId = existing?.id;
+    if (!orderId) {
+      let lines;
+      if (multi) {
+        const cartBill=await priceCart(multi.rows);
+        if (!cartBill || cartBill.subtotal!==subtotal) return reply('invalid',refresh);
+        lines=cartBill.lines.map(({name,rate,...line})=>line);
+      } else if (selection) {
+        const {data:product,error:productError}=await findPublishedProduct(selection.sku);
+        if (productError) return reply('unavailable',temporary,{},503);
+        if (!product) return reply('invalid',refresh);
+        lines=[{id:product.id,size:selection.size,pack:selection.pack,pieces:selection.pieces,bundles:selection.bundles}];
+      } else return reply('invalid',refresh);
+      const params = {
+        p_lines: lines,
+        p_token: privateToken, p_policy: policy, p_expected_subtotal: subtotal,
+        p_retailer: retailer.user_id,
+      };
+      const buyer = { name:buyerName,phone,address,city };
+      const { data: prepared, error: orderError } = multi
+        ? await db.rpc('kgn_prepare_whatsapp_cart', {...params, p_buyer:buyer})
+        : await db.rpc('kgn_prepare_retailer_checkout', {...params, p_buyer:{...buyer,pincode:selection?.pin}, p_phone_user:null});
+      if (orderError) return reply('invalid', refresh);
+      orderId = prepared?.id;
+    }
+    if (typeof orderId !== 'string' || !uuid.test(orderId)) return reply('invalid', refresh);
+
+    const orderDetails = existing ?? (await db.from('kgn_orders').select('order_number')
+      .eq('id', orderId).eq('retailer_user_id', retailer.user_id).eq('phone', phone).maybeSingle()).data;
+    const orderReference = orderDetails?.order_number ?? orderId.slice(-8);
+
+    const { error: consentError } = await db.from('kgn_orders').update({ whatsapp_receipt_consent_at: new Date().toISOString() })
+      .eq('id', orderId).eq('retailer_user_id', retailer.user_id).eq('phone', phone).is('whatsapp_receipt_consent_at', null);
+    if (consentError) return reply('payment_pending', `ऑर्डर ${orderReference} दर्ज है। भुगतान तैयार करने में थोड़ी देर लगी। इसी ऑर्डर पर फिर कोशिश करें।`, { order_id: orderId });
+
+    const response = await fetch(`${url}/functions/v1/kgn-checkout`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${serviceKey}`, 'x-kgn-checkout-source': 'whatsapp' },
+      body: JSON.stringify({ id: orderId, token: privateToken }),
+    }).catch(() => null);
+    const payment = response?.ok ? await response.json().catch(() => null) : null;
+    if (payment?.id === orderId && payment.paid) return reply('paid', `ऑर्डर ${orderReference} का भुगतान दर्ज है।`, { order_id: orderId });
+    const link = payment?.id === orderId && payment.amount === subtotal ? allowedPaymentURL(payment.url) : '';
+    if (!link) return reply('payment_pending', `ऑर्डर ${orderReference} दर्ज है। भुगतान लिंक के लिए इसी ऑर्डर पर फिर कोशिश करें या टीम से बात करें।`, { order_id: orderId });
+    return reply('payment_ready', 'ऑर्डर '+orderReference+' · देय '+rupees(subtotal)+
+      '। डिलीवरी शुल्क कूरियर को अलग दें।'+(multi?'\n\nभुगतान के बाद नीचे «डिलीवरी पता दें» दबाएँ।':''), { order_id: orderId, payment_url: link });
+  } catch {
+    return failure('unavailable', temporary, 503);
+  }
+});
+

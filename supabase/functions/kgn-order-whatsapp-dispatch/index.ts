@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 
 type Job = {
   order_id: string;
+  order_number?: number;
   audience: 'customer' | 'staff';
   dispatch_claim: string;
   phone: string;
@@ -13,6 +14,7 @@ type Job = {
 type Outcome = {
   state: 'accepted' | 'rejected' | 'review' | 'retry';
   status: number | null;
+  reference?: string;
 };
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -29,7 +31,7 @@ async function sendToBotbiz(job: Job): Promise<Outcome> {
   const body = JSON.stringify({
     phone: job.phone,
     name: job.recipient_name.trim().slice(0, 100),
-    order_id: job.order_id,
+    order_id: job.order_number ? String(job.order_number) : job.order_id,
     amount: (job.amount_paise / 100).toFixed(2),
     payment_state: 'भुगतान प्राप्त',
   });
@@ -51,8 +53,11 @@ async function sendToBotbiz(job: Job): Promise<Outcome> {
     if (response.status >= 500 || response.status === 408) return { state: 'review', status: response.status };
     if (!response.ok) return { state: 'rejected', status: response.status };
     const receipt = await response.json();
-    const accepted = receipt?.success === true && uuid.test(receipt?.data?.executionId || '');
-    return { state: accepted ? 'accepted' : 'review', status: response.status };
+    const reference = receipt?.data?.executionId;
+    const accepted = receipt?.success === true && typeof reference === 'string' && uuid.test(reference);
+    // This identifies the accepted Botbiz workflow, not WhatsApp delivery.
+    return { state: accepted ? 'accepted' : 'review', status: response.status,
+      reference: accepted ? reference : undefined };
   } catch {
     // A timeout or an unreadable reply does not establish whether a message was submitted.
     return { state: 'review', status: null };
@@ -77,10 +82,11 @@ Deno.serve(async request => {
   if (!Array.isArray(jobs)) return new Response(null, { status: 503 });
 
   const outcomes = await Promise.allSettled(jobs.map(async job => {
-    const { state, status } = await sendToBotbiz(job);
+    const { state, status, reference } = await sendToBotbiz(job);
     const { data, error } = await db.rpc('kgn_finish_order_whatsapp', {
       p_order_id: job.order_id, p_audience: job.audience, p_claim: job.dispatch_claim,
       p_result: state, p_http_status: status,
+      p_provider_reference: reference ?? null,
     });
     if (error || data !== true) throw new Error('Dispatch status not recorded');
     return state;

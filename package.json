@@ -3,12 +3,16 @@
   "private": true,
   "version": "1.1.0",
   "scripts": {
-    "test": "node tests/catalogue.cjs && node tests/database.mjs && node tests/payments.cjs && node tests/direct-checkout.cjs && node tests/checkout-ui.cjs && node tests/phone-ui.cjs && node tests/retailers.cjs && node tests/customer-data.cjs && node tests/drive-auto.cjs"
+    "test:bill": "node tests/issued-bill-render.cjs && node tests/signer-receipt.cjs && node tests/bill-register.cjs && node tests/bill-profile.cjs && node tests/bill-links.cjs && node tests/automatic-bill-commerce.cjs && node tests/issued-bill-database.mjs",
+    "test:hsn": "node tests/hsn.cjs && node tests/hsn-database.mjs",
+    "test:listing": "node tests/hsn.cjs && node tests/whatsapp-hsn.cjs && node tests/whatsapp-hsn-database.mjs",
+    "test:receipts": "node tests/receipts.cjs && node tests/receipt-database.mjs",
+    "test": "node tests/catalogue.cjs && node tests/database.mjs && node tests/payments.cjs && node tests/direct-checkout.cjs && node tests/checkout-ui.cjs && node tests/phone-ui.cjs && node tests/retailers.cjs && node tests/customer-data.cjs && node tests/drive-auto.cjs",
+    "test:hsn-parts": "node tests/hsn-parts-admin.cjs && node tests/hsn-parts-render.cjs && node tests/hsn-parts-database.mjs && node tests/whatsapp-hsn.cjs --parts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",
     "jsdom": "26.1.0",
-    "typescript": "^5.9.3"
+    "typescript": "5.9.3"
   }
 }
-  
