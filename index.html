@@ -370,7 +370,7 @@ close.addEventListener('click',()=>modal.close());modal.addEventListener('click'
 <script src="./size-stock-ui.js?v=5" defer></script>
 <script src="./customer-bundles.js?v=46" defer></script>
 <script src="./catalog-gallery.js?v=40" defer></script>
-<script src="./retailer-access.js?v=49" defer></script>
+<script src="./retailer-access.js?v=50" defer></script>
 <script src="./customer-data.js?v=51" defer></script>
 <script>
 const entry = new URLSearchParams(location.search);
@@ -445,8 +445,8 @@ function chooseLinkedOptions([size, pack, pieces]) {
   };
   if (select('size', size) && select('pack', pack)) select('pieces', pieces);
 }
-if (entry.get('retailer') === 'login') {
-  addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(), {once:true});
+if (['login','register'].includes(entry.get('retailer'))) {
+  addEventListener('DOMContentLoaded', () => window.KGNRetailer?.open(entry.get('retailer')), {once:true});
 }
 </script>
 <script src="./checkout-phone.js?v=38" defer></script><script src="./commerce.js?v=48" defer></script>

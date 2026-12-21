@@ -1,4 +1,16 @@
 // Read-only catalogue gallery. Approval is supplied by the authenticated server, never request JSON.
+// Botbiz keeps mapped contact fields until overwritten. Return every field even
+// on failure, so an earlier approved response cannot leave rates or media behind.
+export function emptyGalleryFields() {
+  const fields={cards:[],card_count:0,missing_photo_count:0,next_cursor:"",registration_url:"",registration_button:"",rate_pack_button:"",order_button:""};
+  for(let i=1;i<=4;i++){
+    fields["photo_"+i]="";
+    fields["caption_"+i]="";
+    fields["product_"+i]="";
+  }
+  return fields;
+}
+
 export function galleryMenuActions(approved) {
   return approved===true
     ? {rate_pack_button:"थोक रेट और पैक",order_button:"WhatsApp पर ऑर्डर"}
@@ -7,7 +19,7 @@ export function galleryMenuActions(approved) {
 
 export function buildGalleryResponse(rows, approved, imageUrlFor) {
   const max=4;
-  const registrationUrl="https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/index.html?retailer=login";
+  const registrationUrl="https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/index.html?retailer=register";
   const registrationHint="थोक भाव देखने के लिए दुकान का रजिस्ट्रेशन करें। पहले से रजिस्टर हैं तो मंज़ूरी मिलने के बाद उसी WhatsApp नंबर से लौटें।";
   const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const pathPattern=/^products\/[a-z0-9_-]+\.(?:jpg|jpeg|png)$/i;
@@ -39,7 +51,7 @@ export function buildGalleryResponse(rows, approved, imageUrlFor) {
     cards.push({id:productId,image_url:imageUrl,caption});
   }
   const next=rows.length>max&&uuid.test(rows[max-1]?.id||"")?"page:"+rows[max-1].id:"";
-  const fields={...galleryMenuActions(approved),cards,card_count:cards.length,missing_photo_count:missing,next_cursor:next,registration_url:approved===true?"":registrationUrl,registration_button:approved===true?"":"दुकान रजिस्टर करें"};
+  const fields={...emptyGalleryFields(),...galleryMenuActions(approved),cards,card_count:cards.length,missing_photo_count:missing,next_cursor:next,registration_url:approved===true?"":registrationUrl,registration_button:approved===true?"":"दुकान रजिस्टर करें"};
   for(let i=0;i<max;i++){
     const card=cards[i];
     fields["photo_"+(i+1)]=card?.image_url||"";

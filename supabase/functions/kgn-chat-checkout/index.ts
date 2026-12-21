@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
-import { buildGalleryResponse } from './catalog-gallery.mjs';
+import { buildGalleryResponse, emptyGalleryFields } from './catalog-gallery.mjs';
 import { basketOptions, basketRemovalOptions, basketRemovalPage, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
@@ -87,26 +87,28 @@ async function applyCatalogVisibility(command: string, phone: string) {
 }
 
 Deno.serve(async request => {
-  if (request.method !== 'POST') return reply('unavailable', temporary, {}, 405);
-  const secret = request.headers.get('x-kgn-whatsapp-key') || '';
-  if (!/^[0-9a-f]{64}$/.test(secret)) return reply('unauthorized', temporary, {}, 403);
   const action = request.headers.get('x-kgn-whatsapp-action');
+  const failure = (state: string, message: string, status = 200) =>
+    reply(state, message, action === 'catalog_gallery' ? emptyGalleryFields() : {}, status);
+  if (request.method !== 'POST') return failure('unavailable', temporary, 405);
+  const secret = request.headers.get('x-kgn-whatsapp-key') || '';
+  if (!/^[0-9a-f]{64}$/.test(secret)) return failure('unauthorized', temporary, 403);
   const adminAction = action === 'catalog_admin' || action === 'catalog_add' || action === 'catalog_admin_menu';
   const bodyLimit = adminAction ? 12288 : 4096;
-  if (Number(request.headers.get('content-length')) > bodyLimit) return reply('invalid', refresh, {}, 413);
+  if (Number(request.headers.get('content-length')) > bodyLimit) return failure('invalid', refresh, 413);
 
   try {
     const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
     const { data: bot, error: botError } = await db.from('kgn_whatsapp_pay_bot').select('id').eq('id', true).eq('key_digest', digest).maybeSingle();
-    if (botError || !bot) return reply('unauthorized', temporary, {}, 403);
+    if (botError || !bot) return failure('unauthorized', temporary, 403);
     const raw = await request.text();
-    if (raw.length > bodyLimit) return reply('invalid', refresh, {}, 413);
+    if (raw.length > bodyLimit) return failure('invalid', refresh, 413);
     let body;
-    try { body = JSON.parse(raw); } catch { return reply('invalid', refresh, {}, 400); }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return reply('invalid', refresh, {}, 400);
+    try { body = JSON.parse(raw); } catch { return failure('invalid', refresh, 400); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return failure('invalid', refresh, 400);
     // Botbiz passes its own contact identity in a separate header. Free-text input only lives in the body.
     const phone = phoneNumber(request.headers.get('x-kgn-whatsapp-sender'));
-    if (!phone) return reply('approval_required', blocked);
+    if (!phone) return failure('approval_required', blocked);
     if (action === 'catalog_admin') {
       const details = body.details || request.headers.get('x-kgn-catalog-command');
       return reply('catalog_admin', await manageListing(db, phone, details, command => applyCatalogVisibility(command, phone)));
@@ -121,11 +123,11 @@ Deno.serve(async request => {
       const cursor = body.cursor ?? '';
       if (typeof cursor !== 'string' || (cursor !== '' && cursor !== 'page:start' &&
           !(cursor.startsWith('page:') && uuid.test(cursor.slice(5))))) {
-        return reply('gallery_error', refresh, { cards: [], card_count: 0 }, 400);
+        return failure('gallery_error', refresh, 400);
       }
       const eligibility = await approvedRetailers(phone);
       if (eligibility.error || !Array.isArray(eligibility.data)) {
-        return reply('gallery_error', temporary, { cards: [], card_count: 0 }, 503);
+        return failure('gallery_error', temporary, 503);
       }
       const approved = eligibility.data.length === 1;
       // Guests do not even select the rate or original-photo columns.
@@ -134,7 +136,7 @@ Deno.serve(async request => {
         : 'id,public_image_paths').eq('published', true).order('id').limit(5);
       if (cursor.startsWith('page:') && uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
       const { data, error } = await query;
-      if (error || !Array.isArray(data)) return reply('gallery_error', temporary, { cards: [], card_count: 0 }, 503);
+      if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
       const gallery = buildGalleryResponse(data, approved, (path: string) =>
         db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
       return reply(gallery.state, gallery.message, gallery.fields);
@@ -395,7 +397,7 @@ Deno.serve(async request => {
     return reply('payment_ready', 'ऑर्डर '+orderReference+' · देय '+rupees(subtotal)+
       '। डिलीवरी शुल्क कूरियर को अलग दें।'+(multi?'\n\nभुगतान के बाद नीचे «डिलीवरी पता दें» दबाएँ।':''), { order_id: orderId, payment_url: link });
   } catch {
-    return reply('unavailable', temporary, {}, 503);
+    return failure('unavailable', temporary, 503);
   }
 });
 

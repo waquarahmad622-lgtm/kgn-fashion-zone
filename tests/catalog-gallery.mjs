@@ -5,7 +5,7 @@ const img=p=>"https://test.supabase.co/storage/v1/object/public/public-catalogue
 const guest=buildGalleryResponse([1,2,3,4].map(row),false,img);
 assert.equal(guest.fields.card_count,4);
 assert.ok(!JSON.stringify(guest).includes("135")&&!JSON.stringify(guest).includes("₹999"));
-assert.ok(guest.fields.registration_url.endsWith("?retailer=login"));
+assert.ok(guest.fields.registration_url.endsWith("?retailer=register"));
 assert.ok(guest.fields.photo_4.endsWith("cover-4.jpg"));
 const approved=buildGalleryResponse([row(1)],true,img);
 assert.ok(approved.fields.cards[0].caption.includes("₹135.00")&&approved.fields.cards[0].caption.includes("₹200.00"));

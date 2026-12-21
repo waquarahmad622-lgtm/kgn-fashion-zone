@@ -53,7 +53,12 @@ async function adminFixture() {
   const writes = [];
   const uploads = [];
   const removed = [];
-  const db = {storage: {from: () => ({
+  const db = {rpc: async (name,args) => {
+    assert.equal(name,'kgn_size_stock_read');assert.deepEqual(Array.from(args.p_ids),[id]);
+    const listed=row.size_options||[],physical=Object.fromEntries(listed.map(size=>[size,null]));
+    return {data:[{id,managed:false,revision:row.updated_at,listed_sizes:listed,physical,reserved:{},available:{...physical},
+      total_physical:row.stock_qty,total_reserved:0,total_available:row.stock_qty}],error:null};
+  },storage: {from: () => ({
     createSignedUrls: async paths => ({data: paths.map(path => ({path, signedUrl: 'https://fixture.invalid/' + path}))}),
     upload: async path => {uploads.push(path); return {error: null};},
     remove: async paths => {removed.push(...paths); return {error: null};},
@@ -85,6 +90,7 @@ async function adminFixture() {
   w.KGN_CLOUD_CONFIG = {url: 'https://fixture.supabase.co', publishableKey: 'sb_publishable_fixture'};
   w.fixtureDB = db;
   w.eval(read('admin.js'));
+  w.eval(read('size-stock-ui.js'));
   w.eval("db=window.fixtureDB;sessionUser={id:'fixture-admin'};");
   await w.loadAdmin();
   w.eval('imageBlob=async()=>new Blob(["fixture"],{type:"image/jpeg"});');
@@ -276,6 +282,12 @@ async function check(name, fn) {
     const raw={id,size_options:['M'],pack_options:[3],size_rates:{M:100},size_original_rates:{}};
     w.fixtureProduct={id,name:{hi:'नमूना',en:'Fixture garment'},category:'ladies',unit:'piece',moq:3};
     w.eval('products=[window.fixtureProduct];cloudConfigured=true;sb={};window.refreshCloud=async()=>{};window.renderAll=()=>{};');
+    w.eval(read('size-stock-ui.js'));
+    w.fixtureStockRPC=async(name,args)=>{
+      assert.equal(name,'kgn_size_stock_read');assert.deepEqual(Array.from(args.p_ids),[id]);
+      return {data:[{id,managed:false,total_available:12,available:Object.fromEntries(raw.size_options.map(size=>[size,null]))}],error:null};
+    };
+    w.eval('sb.rpc=window.fixtureStockRPC;');
     w.KGNRetailer={allowed:()=>true,rows:()=>[raw]};
     w.eval(read('customer-bundles.js'));
     try{
