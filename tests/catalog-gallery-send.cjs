@@ -23,11 +23,18 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
   await check('approved gallery uses existing provider contract sequentially and accepts at most four covers',async()=>{
     const p=provider(),r=await sendFixture(p).invoke();assert.equal(r.body.state,'gallery_approved');assert.equal(p.calls.length,4);assert.equal(p.maxActive,1);
     assert.deepEqual(p.calls.map(x=>x.url.match(/fixture-(\d)/)[1]),['1','2','3','4']);
-    assert.ok(p.calls.every(x=>x.caption.includes('₹135.00')));assert.equal(r.body.order_button,'WhatsApp पर ऑर्डर');assert.equal(r.body.next_cursor,'page:'+products[3].id);
+    assert.deepEqual(p.calls.map(x=>new URL(x.caption.split('\n').at(-1)).searchParams.get('product')),
+      products.slice(0,4).map(product=>product.id));
+    assert.ok(p.calls.every(x=>x.caption.includes('₹135.00')&&!x.caption.includes('retailer=register')));assert.equal(r.body.order_button,'WhatsApp पर ऑर्डर');assert.equal(r.body.next_cursor,'page:'+products[3].id);
   });
   await check('guest ignores body approval/phone, never selects rates and sends only public covers',async()=>{
     const p=provider(),f=sendFixture(p,{retailers:[]}),r=await f.invoke({approved:true,phone:'7999999999'});
     assert.equal(r.body.state,'gallery_registration');assert.equal(p.calls.length,4);assert.ok(p.calls.every(x=>!/[₹]|135|size_rates|private/.test(x.caption)));
+    for (const photo of p.calls) {
+      const action = new URL(photo.caption.split('\n').at(-1));
+      assert.equal(action.searchParams.get('retailer'),'register');
+      assert.equal(action.searchParams.has('product'),false);
+    }
     assert.equal(f.calls.find(x=>x.table==='products').columns,'id,public_image_paths');assert.equal(r.body.order_button,'');assert.match(r.body.registration_url,/retailer=register$/);
   });
   await check('ambiguous approval remains guest with no rate columns',async()=>{
