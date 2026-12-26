@@ -19,7 +19,8 @@ export function galleryMenuActions(approved) {
 
 export function buildGalleryResponse(rows, approved, imageUrlFor) {
   const max=4;
-  const registrationUrl="https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/index.html?retailer=register";
+  const storeUrl="https://waquarahmad622-lgtm.github.io/kgn-fashion-zone/index.html";
+  const registrationUrl=storeUrl+"?retailer=register";
   const registrationHint="थोक भाव देखने के लिए दुकान का रजिस्ट्रेशन करें। पहले से रजिस्टर हैं तो मंज़ूरी मिलने के बाद उसी WhatsApp नंबर से लौटें।";
   const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const pathPattern=/^products\/[a-z0-9_-]+\.(?:jpg|jpeg|png)$/i;
@@ -48,7 +49,11 @@ export function buildGalleryResponse(rows, approved, imageUrlFor) {
       if(!rates)lines.push("थोक भाव के लिए टीम से बात करें।");
       caption=lines.join("\n");
     }
-    cards.push({id:productId,image_url:imageUrl,caption});
+    // The existing image sender supports captions. Keep each action with its photo.
+    const action=approved===true
+      ? "यह डिज़ाइन खरीदें\n"+storeUrl+"?product="+row.id.toLowerCase()
+      : "दुकान रजिस्टर करें\n"+registrationUrl;
+    cards.push({id:productId,image_url:imageUrl,caption:caption+"\n\n"+action});
   }
   const next=rows.length>max&&uuid.test(rows[max-1]?.id||"")?"page:"+rows[max-1].id:"";
   const fields={...emptyGalleryFields(),...galleryMenuActions(approved),cards,card_count:cards.length,missing_photo_count:missing,next_cursor:next,registration_url:approved===true?"":registrationUrl,registration_button:approved===true?"":"दुकान रजिस्टर करें"};
