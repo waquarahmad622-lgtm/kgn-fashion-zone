@@ -104,10 +104,11 @@ Deno.serve(async request => {
   const includeMenu = requestedAction === 'catalog_with_menu' || requestedAction === 'cart_options_with_menu';
   const action = requestedAction === 'catalog_with_menu' ? 'catalog'
     : requestedAction === 'cart_options_with_menu' ? 'cart_options' : requestedAction;
-  const sendGalleryCard = action === 'gallery_send_card';
+  const purchaseGallery = action === 'gallery_purchase_card';
+  const sendGalleryCard = action === 'gallery_send_card' || purchaseGallery;
   const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '' } :
+    reply(state, message, sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
       galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -141,7 +142,7 @@ Deno.serve(async request => {
     if (galleryAction) {
       const cursor = body.cursor ?? '';
       const slot = body.slot;
-      const cardCursor = sendGalleryCard && Number.isInteger(slot) && slot >= 2 && slot <= 4;
+      const cardCursor = sendGalleryCard && !purchaseGallery && Number.isInteger(slot) && slot >= 2 && slot <= 4;
       const validPage = typeof cursor === 'string' && (cursor === '' || cursor === 'page:start' ||
         (cursor.startsWith('page:') && uuid.test(cursor.slice(5))));
       const validCard = typeof cursor === 'string' && cursor.startsWith('card:') && uuid.test(cursor.slice(5));
@@ -156,16 +157,16 @@ Deno.serve(async request => {
       // Guests do not even select the rate or original-photo columns.
       let query = db.from('products').select(approved
         ? 'id,sku,name_hi,name_en,unit,size_options,size_rates,public_image_paths'
-        : 'id,public_image_paths').eq('published', true).order('id').limit(5);
+        : 'id,public_image_paths').eq('published', true).order('id').limit(purchaseGallery ? 2 : 5);
       if (cardCursor || uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
       const { data, error } = await query;
       if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
-      const gallery = buildGalleryResponse(data, approved, (path: string) =>
+      const gallery = buildGalleryResponse(purchaseGallery ? data.slice(0, 1) : data, approved, (path: string) =>
         db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
       if (action === 'gallery_send' || sendGalleryCard) {
         const workspaceKey = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
         // Incomplete/invalid media never becomes a successful catalogue action.
-        if (!workspaceKey || !gallery.fields.card_count || gallery.fields.missing_photo_count) {
+        if (!workspaceKey || !gallery.fields.card_count || (!purchaseGallery && gallery.fields.missing_photo_count)) {
           return failure('gallery_error', galleryUnavailable);
         }
         const cards = sendGalleryCard ? gallery.fields.cards.slice(0, 1) : gallery.fields.cards;
@@ -187,7 +188,15 @@ Deno.serve(async request => {
         }
       }
       if (sendGalleryCard) {
-        const hasMore = gallery.fields.card_count > 1;
+        const hasMore = purchaseGallery ? data.length > 1 : gallery.fields.card_count > 1;
+        if (purchaseGallery) {
+          const card = gallery.fields.cards[0];
+          return reply(gallery.state, gallery.message, {
+            button_url: card.button_url,
+            product_key: card.id,
+            next_cursor: hasMore ? 'page:' + data[0].id : '',
+          });
+        }
         const nextCursor = hasMore ? (slot < 4 ? 'card:' : 'page:') + data[0].id : '';
         // Keep the card's design reference attached even if the customer opens an older message.
         const whatsapp = new URL('https://wa.me/917388111630');
@@ -200,6 +209,22 @@ Deno.serve(async request => {
         });
       }
       return reply(gallery.state, gallery.message, gallery.fields);
+    }
+
+    if (action === 'gallery_purchase_options') {
+      const productId = typeof body.sku === 'string' ? listingProductId(body.sku) : undefined;
+      if (!productId) return reply('gallery_error', refresh, { data: [menuOption] });
+      const [{ data: product, error }, eligibility] = await Promise.all([
+        findPublishedProduct(body.sku), approvedRetailers(phone),
+      ]);
+      const rows = [];
+      if (!error && !eligibility.error && product && eligibility.data?.length === 1 && listVariants(body.sku, product).length) {
+        rows.push({ id: body.sku, name: 'इस डिज़ाइन को खरीदें', description: 'साइज़, बंडल और पीस इसी चैट में चुनें' });
+      }
+      if (body.next === 'page:' + productId) {
+        rows.push({ id: body.next, name: 'अगला डिज़ाइन देखें', description: 'अगले डिज़ाइन की फ़ोटो खोलें' });
+      }
+      return reply('gallery_options', '', { data: [...rows, menuOption] });
     }
 
     if (action === 'catalog_card') {

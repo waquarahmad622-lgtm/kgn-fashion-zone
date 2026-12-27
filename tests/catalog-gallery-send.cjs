@@ -99,6 +99,23 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
       assert.equal(cursor,i===slots.length-1?'':expectedPrefix+all[i].id);
     }
   });
+  await check('purchase gallery returns the pictured product and keeps a native next-page cursor',async()=>{
+    const p=provider(),f=sendFixture(p,{action:'gallery_purchase_card'});
+    const card=await f.invoke({slot:1,cursor:'page:start'});
+    const product=products[0];
+    const sku='P'+product.id.replaceAll('-','').toUpperCase();
+    assert.equal(p.calls.length,1);
+    assert.equal(card.body.product_key,sku);
+    assert.equal(card.body.next_cursor,'page:'+product.id);
+    assert.equal(new URL(card.body.button_url).searchParams.get('product'),product.id);
+    assert.equal(card.body.whatsapp_url,undefined);
+    const options={action:'gallery_purchase_options',products:{...product,pack_options:[3,6],stock_qty:36},
+      stock:ids=>ids.map(id=>({id,managed:true,available:{'16-18':36},total_available:36}))};
+    const order=await setup(options).invoke({sku,next:card.body.next_cursor});
+    assert.deepEqual(order.body.data.map(row=>row.id),[sku,card.body.next_cursor,'menu:main']);
+    const guest=await setup({...options,retailers:[]}).invoke({sku,next:card.body.next_cursor});
+    assert.deepEqual(guest.body.data.map(row=>row.id),[card.body.next_cursor,'menu:main']);
+  });
   await check('native guest card returns only the registration action and caption without rates',async()=>{
     const p=provider(),fixture=sendFixture(p,{action:'gallery_send_card',retailers:[]});
     const result=await fixture.invoke({slot:1,approved:true});

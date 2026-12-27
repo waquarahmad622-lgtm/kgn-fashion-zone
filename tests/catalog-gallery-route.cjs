@@ -60,7 +60,10 @@ function setup(options={}) {
     return query;
   },
   storage:{from(bucket){assert.equal(bucket,'public-catalogue');return {getPublicUrl(p){return {data:{publicUrl:'https://fixture.supabase.co/storage/v1/object/public/'+bucket+'/'+p}};}};}},
-  rpc(){throw new Error('Gallery must not call a write, order or stock RPC');}};
+  rpc(name,args){
+    if (name==='kgn_size_stock_whatsapp' && options.stock) return {data:options.stock(args.p_ids),error:null};
+    throw new Error('Unexpected database RPC');
+  }};
   let handler;
   const sender={exports:{}};
   vm.runInNewContext(senderSource.outputText,{
