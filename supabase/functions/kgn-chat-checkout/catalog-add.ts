@@ -355,10 +355,29 @@ export async function addListing(db: Store, phone: string, input: Input) {
   });
 }
 
+const stockInstructions = "स्टॉक के लिए MOVE SKU SIZE RECEIVE|SALE|RETURN|DAMAGE|COUNT मात्रा रेफ़रेंस YES भेजें। उदाहरण: MOVE KGN-005 16-18 RETURN 3 RET-123 YES। कुल स्टॉक वाले SKU के लिए SIZE की जगह TOTAL लिखें। COUNT में नई कुल मात्रा दें।";
+const stockActions: Record<string, string> = { RECEIVE:'purchase', SALE:'sale', RETURN:'return', DAMAGE:'damage', COUNT:'correction' };
+
+async function whatsappStockMove(db: Store, phone: string, command: string) {
+  const m = /^MOVE ([A-Z0-9][A-Z0-9._-]{0,39}) ([A-Z0-9][A-Z0-9-]{0,19}) (RECEIVE|SALE|RETURN|DAMAGE|COUNT) (\d{1,8}) ([A-Z0-9][A-Z0-9_-]{0,31}) YES$/i.exec(command);
+  if (!m || Number(m[4]) > 10_000_000 || (Number(m[4]) === 0 && m[3].toUpperCase() !== 'COUNT')) return stockInstructions;
+  const [,sku,size,verb,rawQty,reference] = m;
+  const {data,error} = await db.rpc('kgn_whatsapp_stock_movement', {
+    p_phone:phone,p_sku:sku,p_size:size,p_action:stockActions[verb.toUpperCase()],
+    p_quantity:Number(rawQty),p_reference:reference,
+  });
+  if (error?.code === '42501') return locked;
+  if (error?.code === '23505') return 'इस रेफ़रेंस पर अलग मात्रा पहले से दर्ज है। ऐप में Inventory हिसाब देखें।';
+  if (error || !data || typeof data.balance !== 'number') return 'स्टॉक बदलाव दर्ज नहीं हुआ। रेफ़रेंस, SKU, साइज़ और उपलब्ध स्टॉक जाँचें। साइज़ का शुरुआती हिसाब ऐप में दर्ज करें।';
+  const result = data.status === 'already_recorded' ? 'यह बदलाव पहले से दर्ज है।' : 'साझा Inventory में बदलाव दर्ज हो गया।';
+  return result + ' ' + sku.toUpperCase() + ' का दर्ज कुल: ' + data.balance + ' पीस।';
+}
+
 export async function manageListing(db: Store, phone: string, value: unknown, setVisibility: (visibility: string) => Promise<string>) {
   const denial = await checkAccess(db,phone);
   if (denial) return denial;
   const command = message(value);
+  if (/^MOVE(?:\s|$)/i.test(command)) return whatsappStockMove(db, phone, command);
   if (/^(?:HSN|HELP\s+HSN)$/i.test(command)) return hsnGuide;
   if (/^HSNPARTS(?:\s*\||\s*$)/i.test(command)) {
     const selection = hsnPartsDetails(command);
@@ -366,7 +385,7 @@ export async function manageListing(db: Store, phone: string, value: unknown, se
   }
   if (/^(?:HELP\s+EN)$/i.test(command)) return 'Use KGN ADD to save a draft with an original JPG, then KGN LISTING → STATUS, COVER, REMOVE, COPY, STOCK, DIKHAO or HATAO. Rates go in the pricing fields only. The last HSN/name field is optional for drafts; omit it to preserve an existing HSN. A correct HSN is required to publish. Send HSN for choices and qualifications. NEW / EDIT format:\n' + syntax;
   if (/^(?:HELP\s+UR)$/i.test(command)) return 'اصل JPG کے ساتھ مسودہ بنانے کے لیے KGN ADD بھیجیں۔ پھر KGN LISTING کے ذریعے DIKHAO سے شائع یا HATAO سے چھپائیں۔ آخری HSN/نام کا خانہ مسودے میں اختیاری ہے؛ خالی چھوڑنے سے پرانا HSN محفوظ رہے گا۔ شائع کرنے کے لیے درست HSN ضروری ہے۔ نام اور شرائط کے لیے HSN بھیجیں۔ نئی یا موجودہ لسٹنگ کا فارم:\n' + syntax;
-  if (/^(?:HELP|मदद)?$/i.test(command)) return guide + '\n\n' + syntax + '\n' + rules;
+  if (/^(?:HELP|मदद)?$/i.test(command)) return guide + '\n\n' + syntax + '\n' + rules + '\n\n' + stockInstructions;
   const details = listingDetails(command);
   if (details) {
     const result = await callDraft(db,details.sku,details.action,details.row);
@@ -376,7 +395,7 @@ export async function manageListing(db: Store, phone: string, value: unknown, se
 
   const simple = /^(STATUS) (.+)$/i.exec(command);
   const numbered = /^(COVER|COPY|REMOVE|STOCK) (.+?) (?:(ORIGINAL|PUBLIC) )?(\d{1,8})(?: (YES))?$/i.exec(command);
-  if (!simple && !numbered) return guide + '\n\n' + syntax + '\n' + rules;
+  if (!simple && !numbered) return guide + '\n\n' + syntax + '\n' + rules + '\n\n' + stockInstructions;
   const [ , verb, rawSku, rawGallery, rawNumber, confirmed] = (simple || numbered)!;
   const sku = rawSku.toUpperCase(), action = verb.toUpperCase(), number = Number(rawNumber);
   if (!skuPattern.test(sku)) return guide;
