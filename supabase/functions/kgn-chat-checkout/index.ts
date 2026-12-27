@@ -99,9 +99,11 @@ async function applyCatalogVisibility(command: string, phone: string) {
 
 Deno.serve(async request => {
   const action = request.headers.get('x-kgn-whatsapp-action');
-  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send';
+  const sendGalleryCard = action === 'gallery_send_card';
+  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, galleryAction ? emptyGalleryFields() : {}, status);
+    reply(state, message, sendGalleryCard ? { button_url: '', next_cursor: '' } :
+      galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
   if (!/^[0-9a-f]{64}$/.test(secret)) return failure('unauthorized', temporary, 403);
@@ -130,11 +132,15 @@ Deno.serve(async request => {
     }
     if (action === 'catalog_add') return reply('catalog_admin', await addListing(db, phone, body));
 
-    // The manifest remains read-only. Only the explicit gallery_send action sends media.
+    // The manifest stays read-only. The card action lets Botbiz insert a native CTA after each photo.
     if (galleryAction) {
       const cursor = body.cursor ?? '';
-      if (typeof cursor !== 'string' || (cursor !== '' && cursor !== 'page:start' &&
-          !(cursor.startsWith('page:') && uuid.test(cursor.slice(5))))) {
+      const slot = body.slot;
+      const cardCursor = sendGalleryCard && Number.isInteger(slot) && slot >= 2 && slot <= 4;
+      const validPage = typeof cursor === 'string' && (cursor === '' || cursor === 'page:start' ||
+        (cursor.startsWith('page:') && uuid.test(cursor.slice(5))));
+      const validCard = typeof cursor === 'string' && cursor.startsWith('card:') && uuid.test(cursor.slice(5));
+      if (cardCursor ? !validCard : !validPage || (sendGalleryCard && slot !== 1)) {
         return failure('gallery_error', refresh, 400);
       }
       const eligibility = await approvedRetailers(phone);
@@ -146,25 +152,27 @@ Deno.serve(async request => {
       let query = db.from('products').select(approved
         ? 'id,sku,name_hi,name_en,unit,size_options,size_rates,public_image_paths'
         : 'id,public_image_paths').eq('published', true).order('id').limit(5);
-      if (cursor.startsWith('page:') && uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
+      if (cardCursor || uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
       const { data, error } = await query;
       if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
       const gallery = buildGalleryResponse(data, approved, (path: string) =>
         db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
-      if (action === 'gallery_send') {
+      if (action === 'gallery_send' || sendGalleryCard) {
         const workspaceKey = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
         // Incomplete/invalid media never becomes a successful catalogue action.
         if (!workspaceKey || !gallery.fields.card_count || gallery.fields.missing_photo_count) {
           return failure('gallery_error', galleryUnavailable);
         }
-        for (const card of gallery.fields.cards) {
+        const cards = sendGalleryCard ? gallery.fields.cards.slice(0, 1) : gallery.fields.cards;
+        for (const card of cards) {
           // Stop if approval is revoked while a priced batch is being sent.
           // Guest captions were built without selecting any price columns.
           const current = await approvedRetailers(phone);
           if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
             return failure('gallery_error', galleryUnavailable);
           }
-          const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, card.caption);
+          const caption = sendGalleryCard ? card.button_body : card.caption;
+          const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
         }
@@ -172,6 +180,14 @@ Deno.serve(async request => {
         if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
           return failure('gallery_error', galleryUnavailable);
         }
+      }
+      if (sendGalleryCard) {
+        const hasMore = gallery.fields.card_count > 1;
+        const nextCursor = hasMore ? (slot < 4 ? 'card:' : 'page:') + data[0].id : '';
+        return reply(gallery.state, gallery.message, {
+          button_url: gallery.fields.cards[0].button_url,
+          next_cursor: nextCursor,
+        });
       }
       return reply(gallery.state, gallery.message, gallery.fields);
     }

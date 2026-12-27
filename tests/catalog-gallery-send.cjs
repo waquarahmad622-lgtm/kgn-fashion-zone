@@ -77,6 +77,42 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     ['missing safe public cover',{products:[{...fixtureProduct(1),public_image_paths:[],image_paths:['products/private.jpg']}]}],
     ['empty catalogue',{products:[]}],
   ])await check(name+' fails before sending',async()=>{const p=provider(),r=await sendFixture(p,options).invoke();assert.equal(p.calls.length,0);assert.equal(r.body.state,'gallery_error');cleared(r);});
+
+  await check('native-button cards send clean captions and keep their product URLs in action fields', async()=>{
+    const all=[1,2,3,4,5,6].map(fixtureProduct), p=provider();
+    const fixture=sendFixture(p,{action:'gallery_send_card',products:query=>{
+      const after=query.filters.find(filter=>filter[0]==='gt')?.[2]||'';
+      return all.filter(product=>product.id>after).slice(0,query.limit);
+    }});
+    let cursor='page:start';
+    const slots=[1,2,3,4,1,2];
+    for (const [i,slot] of slots.entries()) {
+      const result=await fixture.invoke({cursor,slot});
+      assert.equal(result.body.state,'gallery_approved');
+      assert.equal(new URL(result.body.button_url).searchParams.get('product'),all[i].id);
+      assert.equal(p.calls.length,i+1);
+      assert.match(p.calls[i].caption,/₹135\.00/);
+      assert.doesNotMatch(p.calls[i].caption,/https?:\/\//);
+      assert.equal(result.body.cards,undefined);
+      cursor=result.body.next_cursor;
+      const expectedPrefix=i===3?'page:':'card:';
+      assert.equal(cursor,i===slots.length-1?'':expectedPrefix+all[i].id);
+    }
+  });
+  await check('native guest card returns only the registration action and caption without rates',async()=>{
+    const p=provider(),fixture=sendFixture(p,{action:'gallery_send_card',retailers:[]});
+    const result=await fixture.invoke({slot:1,approved:true});
+    assert.equal(result.body.state,'gallery_registration');
+    assert.equal(new URL(result.body.button_url).search,'?retailer=register');
+    assert.equal(p.calls.length,1);
+    assert.doesNotMatch(p.calls[0].caption,/https?:\/\/|₹/);
+    assert.equal(fixture.calls.find(call=>call.table==='products').columns,'id,public_image_paths');
+    const rejected=await fixture.invoke({slot:2,cursor:'page:start'});
+    assert.equal(rejected.status,400);
+    assert.equal(rejected.body.button_url,'');
+    assert.equal(rejected.body.next_cursor,'');
+    assert.equal(p.calls.length,1);
+  });
   await check('catalog_gallery remains read-only with the same provider configured',async()=>{
     const p=provider(),r=await sendFixture(p,{action:'catalog_gallery'}).invoke();assert.equal(r.body.state,'gallery_approved');assert.equal(p.calls.length,0);
   });
