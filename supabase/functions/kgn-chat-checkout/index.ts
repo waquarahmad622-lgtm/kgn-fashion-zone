@@ -106,7 +106,7 @@ Deno.serve(async request => {
   const sendGalleryCard = action === 'gallery_send_card';
   const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, sendGalleryCard ? { button_url: '', next_cursor: '' } :
+    reply(state, message, sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '' } :
       galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -188,8 +188,13 @@ Deno.serve(async request => {
       if (sendGalleryCard) {
         const hasMore = gallery.fields.card_count > 1;
         const nextCursor = hasMore ? (slot < 4 ? 'card:' : 'page:') + data[0].id : '';
+        // Keep the card's design reference attached even if the customer opens an older message.
+        const whatsapp = new URL('https://wa.me/917388111630');
+        const reference = String(data[0].sku || data[0].id).trim();
+        whatsapp.searchParams.set('text', 'KGN APP ENQUIRY\nइस डिज़ाइन का WhatsApp ऑर्डर चाहिए।\nडिज़ाइन: ' + reference);
         return reply(gallery.state, gallery.message, {
           button_url: gallery.fields.cards[0].button_url,
+          whatsapp_url: approved ? whatsapp.toString() : '',
           next_cursor: nextCursor,
         });
       }
