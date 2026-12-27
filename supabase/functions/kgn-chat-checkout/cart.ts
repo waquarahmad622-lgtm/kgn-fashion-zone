@@ -1,12 +1,13 @@
-import { hex, listVariants, pricedSelection, totalStockLimit, rupees, validProductKey, type Product } from './checkout.ts';
+import { hex, listVariants, listingProductKey, pricedSelection, sizeStockLimit, totalStockLimit, rupees, validProductKey, type Product } from './checkout.ts';
 
-export type Row = { sku: string; size: string; pack: number; pieces: number };
+export type Row = { sku: string; size: string; pack: number; pieces: number; bundles?: number };
 export type Basket = { rows: Row[]; expires: number; nonce: string; subtotal?: number; removal?: number[] };
 const asBytes = new TextEncoder();
 const encode = (s: string) => btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const maxRows = 21;
 const maxSubtotal = 100_000_000;
 const validPack = (n: unknown): n is number => typeof n === 'number' && [3,4,5,6].includes(n);
+const bundleKey = (row: Row) => [row.sku,row.size,row.pack,row.pieces].join(':');
 
 export function rowFromVariant(sku: string, value: unknown): Row | undefined {
   if (typeof value !== 'string') return;
@@ -19,7 +20,7 @@ export async function issueBasket(key: CryptoKey, shopper: string, policy: strin
   const tag = subtotal === undefined ? 'cart' : 'bill';
   const expiry = now + (tag === 'cart' ? 1800 : 600);
   const nonce = cartNonce ?? hex(crypto.getRandomValues(new Uint8Array(12)));
-  const parts = [expiry, nonce, subtotal ?? '', rows.map(r => [r.sku,r.size,r.pack,r.pieces].join(':')).join(',')];
+  const parts = [expiry, nonce, subtotal ?? '', rows.map(row=>bundleKey(row)+((row.bundles??1)>1?':'+row.bundles:'')).join(',')];
   if (tag === 'cart' && removal.length) parts.push(removal.join(','));
   const payload = encode(parts.join('|'));
   const signature = await crypto.subtle.sign('HMAC', key, asBytes.encode('kgn-wa-' + tag + '-v2\n' + shopper + '\n' + policy + '\n' + payload));
@@ -44,9 +45,10 @@ export async function readBasket(key: CryptoKey, shopper: string, policy: string
   if (items.length < 1 || items.length > maxRows) return;
   const rows: Row[] = [];
   for (const item of items) {
-    const match = /^([A-Z0-9-]{1,33}):([A-Z0-9-]{1,20}):([3456]):([3456])$/.exec(item);
-    if (!match || !validProductKey(match[1]) || rows.some(row=>row.sku===match[1]&&row.size===match[2])) return;
-    rows.push({sku:match[1],size:match[2],pack:Number(match[3]),pieces:Number(match[4])});
+    const match = /^([A-Z0-9-]{1,33}):([A-Z0-9-]{1,20}):([3456]):([3456])(?::([1-9]\d{0,2}))?$/.exec(item);
+    if (!match || !validProductKey(match[1]) || rows.some(row=>bundleKey(row)===match.slice(1,5).join(':'))) return;
+    const row={sku:match[1],size:match[2],pack:Number(match[3]),pieces:Number(match[4])};
+    rows.push(match[5]?{...row,bundles:Number(match[5])}:row);
   }
   if (encodedRemoval === undefined) return { rows, expires, nonce, subtotal };
   if (!/^\d{1,2}(,\d{1,2})*$/.test(encodedRemoval)) return;
@@ -56,23 +58,29 @@ export async function readBasket(key: CryptoKey, shopper: string, policy: string
 }
 
 export function resolveRows(products: Map<string, Product>, rows: Row[]) {
-  if (!rows.length || rows.length>maxRows || new Set(rows.map(r=>r.sku+':'+r.size)).size!==rows.length) return;
+  if (!rows.length || rows.length>maxRows || new Set(rows.map(bundleKey)).size!==rows.length) return;
   const selections = [];
   const totals = new Map<string, number>();
+  const sizeTotals = new Map<string, number>();
   let subtotal=0, quantity=0;
   for (const row of rows) {
     if (!validPack(row.pack) || !validPack(row.pieces)) return;
     const product=products.get(row.sku);
     if (!product) return;
-    const selection={...row,sku:'',pin:'',bundles:1};
+    const selection={...row,sku:'',pin:'',bundles:row.bundles??1};
     const price=pricedSelection(product,selection);
     if (!price) return;
     const combined=(totals.get(product.id)??0)+price.quantity;
     const limit=totalStockLimit(product);
     if (limit===null || combined>limit) return;
     totals.set(product.id,combined);
+    const sizeKey=product.id+':'+row.size;
+    const sizeCombined=(sizeTotals.get(sizeKey)??0)+price.quantity;
+    const sizeLimit=sizeStockLimit(product,row.size);
+    if (sizeLimit!==null && sizeCombined>sizeLimit) return;
+    sizeTotals.set(sizeKey,sizeCombined);
     const name=product.name_hi||product.name_en||product.sku||'डिज़ाइन';
-    selections.push({ id:product.id,size:row.size,pack:row.pack,pieces:row.pieces,bundles:1,rate:price.ratePaise,name:[...name].slice(0,30).join('') });
+    selections.push({ id:product.id,size:row.size,pack:row.pack,pieces:row.pieces,bundles:selection.bundles,rate:price.ratePaise,name:[...name].slice(0,30).join('') });
     subtotal+=price.subtotal;
     quantity+=price.quantity;
   }
@@ -81,13 +89,19 @@ export function resolveRows(products: Map<string, Product>, rows: Row[]) {
 }
 
 export function basketSummary(bill: NonNullable<ReturnType<typeof resolveRows>>) {
-  const rows=bill.lines.slice(0,10).map(r=>r.name+' · '+r.size+' × '+r.pieces+' पीस');
+  const rows=bill.lines.slice(0,10).map(r=>r.name+' · '+r.size+' × '+(r.pieces*r.bundles)+' पीस');
   if(bill.lines.length>10)rows.push('और '+(bill.lines.length-10)+' चयन');
   return [...rows,'कुल '+bill.quantity+' पीस · '+rupees(bill.subtotal)].join('\n');
 }
 
+const quantityMenu = /^cart:qty:(add|set):(\d{1,2})$/;
+export const basketQuantityMenu = (choice: unknown) => typeof choice==='string' ? quantityMenu.exec(choice) : null;
+export const basketQuantitySelection = /^cart:pick:(add|set):([a-f0-9]{24}):([A-Z0-9_-]+)$/;
+
 export function basketOptions(sku: string, product: Product | undefined, basket: Basket|undefined, chooser: unknown) {
-  const number = typeof chooser==='string' ? /^cart:page:([1-9]\d?)$/.exec(chooser)?.[1] : undefined;
+  const hasDesign=!!(product && basket?.rows.some(row=>row.sku===listingProductKey(product.id)||row.sku===sku));
+  const mode=hasDesign ? basketQuantityMenu(chooser) : null;
+  const number=mode?.[2] ?? (typeof chooser==='string' ? /^cart:page:([1-9]\d?)$/.exec(chooser)?.[1] : undefined);
   const variants = product ? listVariants(sku,product,undefined,true) : [];
   const all = variants.filter((row, i, rows) => {
     const parsed = rowFromVariant(sku,row.id);
@@ -99,10 +113,25 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
   const perPage = basket ? 5 : 6;
   const offset = Math.min(Number(number ?? '0'), Math.max(0, Math.ceil(all.length/perPage)-1))*perPage;
   const options = all.slice(offset,offset+perPage);
+  if (mode && basket) {
+    const prefix='cart:pick:'+mode[1]+':'+basket.nonce+':';
+    for (const option of options) option.id=prefix+option.id;
+    if (all.length>perPage) {
+      const page=(offset+perPage)<all.length ? offset/perPage+1 : 0;
+      options.push({id:'cart:qty:'+mode[1]+':'+page,name:page?'और साइज़ देखें':'पहले साइज़ देखें',description:'डिज़ाइन के और विकल्प खोलें'});
+    }
+    options.push({id:'cart:back',name:'कार्ट में लौटें',description:'मात्रा बदले बिना वापस जाएँ'});
+    return options;
+  }
+  if (hasDesign) {
+    options.splice(0,options.length,
+      {id:'cart:qty:add:0',name:'और पीस जोड़ें',description:'पहले वाले पीस रखें और नए पीस जोड़ें'},
+      {id:'cart:qty:set:0',name:'मात्रा बदलें',description:'चुने साइज़ की पिछली मात्रा बदलें'});
+  }
   if (basket?.rows.length) {
     options.unshift({id:'cart:bill',name:'एक साथ बिल देखें',description:'सभी चुने साइज़ की समीक्षा करें'});
   }
-  if (all.length>perPage) {
+  if (!hasDesign && all.length>perPage) {
     const page = (offset+perPage)<all.length ? offset/perPage+1 : 0;
     options.push({id:'cart:page:'+page,name:page?'और साइज़ देखें':'पहले साइज़ देखें',description:'डिज़ाइन के और विकल्प खोलें'});
   }
@@ -122,13 +151,16 @@ export function basketRemovalPage(choice: unknown) {
   }
 }
 
-const removalSelection = /^cart:(mark|unmark):(\d{1,2}):([A-Z0-9-]{1,33}):([A-Z0-9-]{1,20})$/;
+const removalSelection = /^cart:(mark|unmark):(\d{1,2}):([A-Z0-9-]{1,33}):([A-Z0-9-]{1,20})(?::([3456]):([3456]))?$/;
 
 export function basketRemovalSelection(basket: Basket, choice: string) {
   const match = removalSelection.exec(choice);
   if (!match) return;
-  const index = basket.rows.findIndex(row => row.sku === match[3] && row.size === match[4]);
-  if (index === -1) return;
+  const matches=basket.rows.map((row,index)=>({row,index})).filter(({row})=>
+    row.sku===match[3] && row.size===match[4] &&
+    (!match[5] || (row.pack===Number(match[5]) && row.pieces===Number(match[6]))));
+  if (matches.length!==1) return;
+  const {index}=matches[0];
   const selection = new Set(basket.removal ?? []);
   if (match[1] === 'mark') selection.add(index);
   else selection.delete(index);
@@ -152,9 +184,9 @@ export function basketRemovalOptions(
     const selected = basket.removal?.includes(start + index) ?? false;
     const product = products.get(row.sku);
     const name = product?.name_hi || product?.name_en || product?.sku || 'पुराना डिज़ाइन';
-    const description = [product?.sku, name, row.pieces + ' पीस'].filter(Boolean).join(' · ');
+    const description = [product?.sku, name, (row.pieces*(row.bundles??1))+' पीस'].filter(Boolean).join(' · ');
     return {
-      id: ['cart',selected?'unmark':'mark',currentPage,row.sku,row.size].join(':'),
+      id: ['cart',selected?'unmark':'mark',currentPage,row.sku,row.size,row.pack,row.pieces].join(':'),
       name: [...((selected?'✓ ':'')+'साइज़ '+row.size)].slice(0,24).join(''),
       description: [...description].slice(0, 72).join(''),
     };
