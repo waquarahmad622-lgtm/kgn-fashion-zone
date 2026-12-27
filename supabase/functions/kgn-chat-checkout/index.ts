@@ -3,7 +3,7 @@ import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
 import { buildGalleryResponse, emptyGalleryFields } from './catalog-gallery.mjs';
-import { basketOptions, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
+import { basketOptions, basketQuantityMenu, basketQuantitySelection, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -347,28 +347,52 @@ Deno.serve(async request => {
           : token;
         return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:updated});
       }
+      const quantityMode=basketQuantityMenu(body.choice);
+      if (quantityMode) {
+        if (!cart) return reply('cart_open','कार्ट खाली है। साइज़ और पीस चुनें।',{cart_token:'cleared'});
+        const prompt=quantityMode[1]==='add'
+          ? 'पहले वाले पीस कार्ट में रहेंगे। मेन्यू खोलकर और पीस चुनें।'
+          : 'जिस साइज़ की मात्रा बदलनी है, उसके लिए नई कुल मात्रा चुनें।';
+        return reply('cart_open',prompt,{cart_token:token});
+      }
       if (body.choice==='cart:bill') {
         if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});
         const bill=await priceCart(cart.rows);
         if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
         const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
         const review=paymentReview(billToken,body.confirmation_mode==='button');
-        const lines=bill.lines.map(row=>row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
+        const lines=bill.lines.map(row=>{
+          const pieces=row.pieces*row.bundles;
+          return row.name+' · '+row.size+' · '+pieces+' पीस × '+rupees(row.rate)+' = '+rupees(pieces*row.rate);
+        });
         return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
           '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
           '\n'+review.instruction].join('\n'),{...review.fields,cart_token:token});
       }
-      const row=rowFromVariant(sku,body.choice);
+      const edited=typeof body.choice==='string' ? basketQuantitySelection.exec(body.choice) : null;
+      if (edited && edited[2]!==cart?.nonce) {
+        return reply('cart_open','कार्ट बदल चुका है। नया मेन्यू खोलकर मात्रा चुनें।',{cart_token:token});
+      }
+      const row=rowFromVariant(sku,edited ? edited[3] : body.choice);
       if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
       const {data:product,error}=await findPublishedProduct(sku);
       if (error || !product) return reply('cart_open',refresh,{cart_token:token});
       row.sku=listingProductKey(product.id);
       const sameSize=(r:Row)=>r.sku===row.sku&&r.size===row.size;
-      const rows=[...(cart?.rows??[]).filter(r=>!sameSize(r)),row].sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size));
+      const sameBundle=(r:Row)=>sameSize(r)&&r.pack===row.pack&&r.pieces===row.pieces;
+      const current=cart?.rows??[];
+      const add=edited?.[1]==='add';
+      const previous=current.find(sameBundle);
+      const matching=current.filter(sameSize);
+      if (add && previous) row.bundles=(previous.bundles??1)+1;
+      const rows=[...current.filter(r=>!(add?sameBundle(r):sameSize(r))),row]
+        .sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size)||a.pack-b.pack||a.pieces-b.pieces);
       const bill=await priceCart(rows);
       if (!bill) return reply('cart_open','चुना माल अभी उपलब्ध नहीं है या कार्ट की सीमा पूरी हो गई है। दूसरा विकल्प चुनें।',{cart_token:token});
-      const same=cart?.rows.some(r=>sameSize(r)&&r.pack===row.pack&&r.pieces===row.pieces);
-      const notice=same?'यह साइज़ और मात्रा पहले से कार्ट में हैं।\n\n':'';
+      const same=!add && matching.length===1 && previous && (previous.bundles??1)===1;
+      const notice=add?row.pieces+' पीस और जोड़े गए।\n\n'
+        : same?'यह साइज़ और मात्रा पहले से कार्ट में हैं।\n\n'
+        : edited?.[1]==='set'?'इस साइज़ की मात्रा '+row.pieces+' पीस कर दी गई।\n\n':'';
       return reply('cart_open',notice+basketSummary(bill)+'\n\n'+prompt,
         {cart_token:same?token:await issueBasket(await key,shopper,policy,rows,now)});
     }
