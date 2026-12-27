@@ -311,6 +311,7 @@ Deno.serve(async request => {
       const sku=body.sku;
       if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
       let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
+      const unavailableCart = !cart && typeof body.cart === 'string' && body.cart.startsWith('cart.');
       if (cart) {
         const usedToken=await checkoutKey(await key,shopper,cart);
         const digest=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(usedToken))));
@@ -320,7 +321,12 @@ Deno.serve(async request => {
         if (used.data) cart=undefined;
       }
       const removalPage = basketRemovalPage(body.choice);
+      const expiredCartNotice = 'पिछला कार्ट अब उपलब्ध नहीं है। «नया कार्ट शुरू करें» चुनकर साइज़ और पीस दोबारा जोड़ें।';
       if (action==='cart_options') {
+        if (unavailableCart) {
+          const restart = { id: 'cart:clear', name: 'नया कार्ट शुरू करें', description: 'पिछला कार्ट अब उपलब्ध नहीं है' };
+          return reply('cart_options', expiredCartNotice, {data: includeMenu ? [restart, menuOption] : [restart]});
+        }
         if (cart && removalPage !== undefined) {
           const { data } = await db.from('products').select('id,sku,name_hi,name_en').in('id', cartProductIds(cart.rows));
           const products = new Map((data ?? []).map(product => [listingProductKey(product.id), product]));
@@ -333,6 +339,9 @@ Deno.serve(async request => {
         return reply('cart_options', '', {data: includeMenu ? [...options, menuOption] : options});
       }
 
+      if (unavailableCart && body.choice !== 'cart:clear') {
+        return reply('cart_open',expiredCartNotice,{cart_token:body.cart});
+      }
       const token=cart?body.cart:'';
       const prompt='नया साइज़ जोड़ने या मात्रा बदलने के लिए इसी संदेश का «साइज़ व पीस चुनें» खोलें। नया कार्ट टोटल दिखने के बाद «एक साथ बिल देखें» चुनें।';
       if (removalPage !== undefined) {
@@ -385,10 +394,18 @@ Deno.serve(async request => {
         if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
         const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
         const review=paymentReview(billToken,body.confirmation_mode==='button');
-        const lines=bill.lines.map(row=>{
-          const pieces=row.pieces*row.bundles;
-          return row.name+' · '+row.size+' · '+pieces+' पीस × '+rupees(row.rate)+' = '+rupees(pieces*row.rate);
-        });
+        // Present each design and size once when customers combine different pack choices.
+        // Keep the underlying order lines and their bundle breakdown for stock and payment.
+        const bySize = new Map<string, {name: string; size: string; rate: number; pieces: number}>();
+        for (const row of bill.lines) {
+          const key = row.id + ':' + row.size;
+          const current = bySize.get(key);
+          const pieces = row.pieces * row.bundles;
+          if (current) current.pieces += pieces;
+          else bySize.set(key, {name: row.name, size: row.size, rate: row.rate, pieces});
+        }
+        const lines = [...bySize.values()].map(row =>
+          row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
         return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
           '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
           '\n'+review.instruction].join('\n'),{...review.fields,cart_token:token});
