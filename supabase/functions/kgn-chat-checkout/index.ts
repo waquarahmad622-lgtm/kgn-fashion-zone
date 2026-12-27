@@ -300,7 +300,7 @@ Deno.serve(async request => {
       }
 
       const token=cart?body.cart:'';
-      const prompt='और साइज़ या डिज़ाइन जोड़ें, कोई आइटम हटाएँ या एक साथ बिल देखें।';
+      const prompt='आगे बढ़ने के लिए नीचे «साइज़ व पीस चुनें» खोलें और पहला विकल्प «एक साथ बिल देखें» चुनें। वहीं से और साइज़ या डिज़ाइन भी जोड़ सकते हैं।';
       if (removalPage !== undefined) {
         return cart
           ? reply('cart_open', 'नीचे का मेन्यू खोलकर वह आइटम और साइज़ चुनें जिसे आप हटाना चाहते हैं।', {cart_token: token})
@@ -344,7 +344,8 @@ Deno.serve(async request => {
       const bill=await priceCart(rows);
       if (!bill) return reply('cart_open','चुना माल अभी उपलब्ध नहीं है या कार्ट की सीमा पूरी हो गई है। दूसरा विकल्प चुनें।',{cart_token:token});
       const same=cart?.rows.some(r=>sameSize(r)&&r.pack===row.pack&&r.pieces===row.pieces);
-      return reply('cart_open',basketSummary(bill)+'\n\n'+prompt,
+      const notice=same?'यह साइज़ और मात्रा पहले से कार्ट में हैं।\n\n':'';
+      return reply('cart_open',notice+basketSummary(bill)+'\n\n'+prompt,
         {cart_token:same?token:await issueBasket(await key,shopper,policy,rows,now)});
     }
 
