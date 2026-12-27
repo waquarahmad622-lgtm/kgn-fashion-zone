@@ -15,3 +15,21 @@ test('legacy stock remains compatible but aggregate availability enforced',()=>{
 test('combined cart must not exceed aggregate availability',()=>{const p={...product,size_stock:{managed:false,available:{},total_available:6}};assert.equal(resolveRows(new Map([[sku,p]]),[choice('20-30',6),choice('32-34',3)]),undefined);assert.equal(resolveRows(new Map([[sku,product]]),[choice('20-30',6),choice('32-34',3)]).quantity,9)});
 test('catalogue reports counts only to approved retailer',()=>{assert.match(catalogueCard(product,true).caption,/6 पीस उपलब्ध/);assert.match(catalogueCard(product,true).caption,/3 पीस उपलब्ध/);assert.doesNotMatch(catalogueCard(product,false).caption,/पीस उपलब्ध/)});
 test('edge entrypoint syntax transpiles',()=>{const f=path.join(dir,'index.ts');const res=ts.transpileModule(fs.readFileSync(f,'utf8'),{fileName:f,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},reportDiagnostics:true});assert.equal(res.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0)});
+
+test('mixed bundle prices keep exact paise at the ₹10 lakh automatic checkout limit', () => {
+  const large = {
+    ...product,
+    size_options: ['20-30', 'S'],
+    pack_options: [4, 6],
+    size_rates: {'20-30': 99999.98, S: 100000.03},
+    size_stock: {managed: true, available: {'20-30': 6, S: 4}, total_available: 10},
+  };
+  const rows = [choice('20-30', 6), {...choice('S', 4), pack: 4}];
+  const expected = 9_999_998n * 6n + 10_000_003n * 4n;
+  assert.equal(expected, 100_000_000n);
+  const bill = resolveRows(new Map([[sku, large]]), rows);
+  assert.equal(bill.subtotal, Number(expected));
+  assert.equal(bill.quantity, 10);
+  const overLimit = {...large, size_rates: {...large.size_rates, S: 100000.04}};
+  assert.equal(resolveRows(new Map([[sku, overLimit]]), rows), undefined);
+});

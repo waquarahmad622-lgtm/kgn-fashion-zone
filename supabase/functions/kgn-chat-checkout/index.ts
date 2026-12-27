@@ -94,6 +94,7 @@ async function applyCatalogVisibility(command: string, phone: string) {
     listed: `${sku} अब K.G.N. ऐप और WhatsApp कैटलॉग में दिखेगा।`,
     hidden: `${sku} को K.G.N. ऐप और WhatsApp कैटलॉग से हटा दिया गया है।`,
   };
+  if (error?.code === 'KGN01') return error.message;
   return error ? temporary : (messages[data as string] || temporary);
 }
 
