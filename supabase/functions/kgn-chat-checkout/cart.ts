@@ -5,6 +5,7 @@ export type Basket = { rows: Row[]; expires: number; nonce: string; subtotal?: n
 const asBytes = new TextEncoder();
 const encode = (s: string) => btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const maxRows = 21;
+const cartLifetimeSeconds = 2 * 60 * 60;
 const maxSubtotal = 100_000_000;
 const validPack = (n: unknown): n is number => typeof n === 'number' && [3,4,5,6].includes(n);
 const bundleKey = (row: Row) => [row.sku,row.size,row.pack,row.pieces].join(':');
@@ -18,7 +19,7 @@ export function rowFromVariant(sku: string, value: unknown): Row | undefined {
 
 export async function issueBasket(key: CryptoKey, shopper: string, policy: string, rows: Row[], now: number, subtotal?: number, cartNonce?: string, removal: number[] = []) {
   const tag = subtotal === undefined ? 'cart' : 'bill';
-  const expiry = now + (tag === 'cart' ? 1800 : 600);
+  const expiry = now + (tag === 'cart' ? cartLifetimeSeconds : 600);
   const nonce = cartNonce ?? hex(crypto.getRandomValues(new Uint8Array(12)));
   const parts = [expiry, nonce, subtotal ?? '', rows.map(row=>bundleKey(row)+((row.bundles??1)>1?':'+row.bundles:'')).join(',')];
   if (tag === 'cart' && removal.length) parts.push(removal.join(','));
@@ -39,7 +40,7 @@ export async function readBasket(key: CryptoKey, shopper: string, policy: string
   const [rawExpiry, nonce, rawTotal, encoded, encodedRemoval, ...rest] = decoded.split('|');
   const expires = Number(rawExpiry), subtotal = rawTotal ? Number(rawTotal) : undefined;
   if (rest.length || (kind === 'bill' && encodedRemoval !== undefined) || !Number.isSafeInteger(expires) || expires < now ||
-      expires > now+(kind==='cart'?1800:600) || !/^[a-f0-9]{24}$/.test(nonce)) return;
+      expires > now+(kind==='cart'?cartLifetimeSeconds:600) || !/^[a-f0-9]{24}$/.test(nonce)) return;
   if (kind==='bill' ? !Number.isSafeInteger(subtotal) || subtotal! < 1 || subtotal! > maxSubtotal : rawTotal !== '') return;
   const items = encoded?.split(',') ?? [];
   if (items.length < 1 || items.length > maxRows) return;
