@@ -310,7 +310,7 @@ Deno.serve(async request => {
       }
 
       const token=cart?body.cart:'';
-      const prompt='आगे बढ़ने के लिए नीचे «साइज़ व पीस चुनें» खोलें और पहला विकल्प «एक साथ बिल देखें» चुनें। वहीं से और साइज़ या डिज़ाइन भी जोड़ सकते हैं।';
+      const prompt='नया साइज़ जोड़ने या मात्रा बदलने के लिए इसी संदेश का «साइज़ व पीस चुनें» खोलें। नया कार्ट टोटल दिखने के बाद «एक साथ बिल देखें» चुनें।';
       if (removalPage !== undefined) {
         if (!cart) return reply('cart_open','कार्ट खाली है। साइज़ और पीस चुनें।',{cart_token:'cleared'});
         const selection=typeof body.choice==='string' ? basketRemovalSelection(cart,body.choice) : undefined;

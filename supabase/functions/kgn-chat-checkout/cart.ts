@@ -99,18 +99,21 @@ export const basketQuantityMenu = (choice: unknown) => typeof choice==='string' 
 export const basketQuantitySelection = /^cart:pick:(add|set):([a-f0-9]{24}):([A-Z0-9_-]+)$/;
 
 export function basketOptions(sku: string, product: Product | undefined, basket: Basket|undefined, chooser: unknown) {
-  const hasDesign=!!(product && basket?.rows.some(row=>row.sku===listingProductKey(product.id)||row.sku===sku));
+  const designKey=product ? listingProductKey(product.id) : '';
+  const selectedSizes=new Set(basket?.rows.filter(row=>row.sku===designKey||row.sku===sku).map(row=>row.size));
+  const hasDesign=selectedSizes.size>0;
   const mode=hasDesign ? basketQuantityMenu(chooser) : null;
   const number=mode?.[2] ?? (typeof chooser==='string' ? /^cart:page:([1-9]\d?)$/.exec(chooser)?.[1] : undefined);
   const variants = product ? listVariants(sku,product,undefined,true) : [];
   const all = variants.filter((row, i, rows) => {
     const parsed = rowFromVariant(sku,row.id);
-    return !!parsed && rows.findIndex(other=>{
+    return !!parsed && (mode || !selectedSizes.has(parsed.size)) && rows.findIndex(other=>{
       const candidate = rowFromVariant(sku,other.id);
       return candidate?.size===parsed.size && candidate?.pieces===parsed.pieces;
     }) === i;
   });
-  const perPage = basket ? 5 : 6;
+  // Leave room for both quantity actions, cart actions and pagination.
+  const perPage=mode ? 5 : hasDesign ? 3 : basket ? 5 : 6;
   const offset = Math.min(Number(number ?? '0'), Math.max(0, Math.ceil(all.length/perPage)-1))*perPage;
   const options = all.slice(offset,offset+perPage);
   if (mode && basket) {
@@ -124,14 +127,14 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
     return options;
   }
   if (hasDesign) {
-    options.splice(0,options.length,
+    options.unshift(
       {id:'cart:qty:add:0',name:'और पीस जोड़ें',description:'पहले वाले पीस रखें और नए पीस जोड़ें'},
       {id:'cart:qty:set:0',name:'मात्रा बदलें',description:'चुने साइज़ की पिछली मात्रा बदलें'});
   }
   if (basket?.rows.length) {
     options.unshift({id:'cart:bill',name:'एक साथ बिल देखें',description:'सभी चुने साइज़ की समीक्षा करें'});
   }
-  if (!hasDesign && all.length>perPage) {
+  if (all.length>perPage) {
     const page = (offset+perPage)<all.length ? offset/perPage+1 : 0;
     options.push({id:'cart:page:'+page,name:page?'और साइज़ देखें':'पहले साइज़ देखें',description:'डिज़ाइन के और विकल्प खोलें'});
   }
