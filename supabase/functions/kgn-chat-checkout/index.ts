@@ -98,7 +98,11 @@ async function applyCatalogVisibility(command: string, phone: string) {
 }
 
 Deno.serve(async request => {
-  const action = request.headers.get('x-kgn-whatsapp-action');
+  const requestedAction = request.headers.get('x-kgn-whatsapp-action');
+  const menuOption = { id: 'menu:main', name: 'मुख्य मेन्यू', description: 'दुकान का मुख्य मेन्यू खोलें' };
+  const includeMenu = requestedAction === 'catalog_with_menu' || requestedAction === 'cart_options_with_menu';
+  const action = requestedAction === 'catalog_with_menu' ? 'catalog'
+    : requestedAction === 'cart_options_with_menu' ? 'cart_options' : requestedAction;
   const sendGalleryCard = action === 'gallery_send_card';
   const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard;
   const failure = (state: string, message: string, status = 200) =>
@@ -215,14 +219,15 @@ Deno.serve(async request => {
     }
 
     if (action === 'catalog') {
+      const pageSize = includeMenu ? 8 : 9;
       const cursor = typeof body.cursor === 'string' && body.cursor.startsWith('page:')
         ? body.cursor.slice(5) : '';
       let query = db.from('products').select('id,sku,name_hi,name_en')
-        .eq('published', true).order('id').limit(10);
+        .eq('published', true).order('id').limit(pageSize + 1);
       if (uuid.test(cursor)) query = query.gt('id', cursor);
       const { data, error } = await query;
       if (error) return reply('unavailable', temporary, {}, 503);
-      const rows = data.slice(0, 9).map(product => {
+      const rows = data.slice(0, pageSize).map(product => {
         const title = (product.name_hi || product.name_en || product.sku || 'डिज़ाइन').trim() || 'डिज़ाइन';
         const code = product.sku?.trim();
         return {
@@ -231,12 +236,13 @@ Deno.serve(async request => {
           description: code ? Array.from(code + ' · ' + title).slice(0, 72).join('') : '',
         };
       });
-      if (data.length > 9) {
-        rows.push({ id: 'page:' + data[8].id, name: 'अगले डिज़ाइन देखें', description: 'कैटलॉग का अगला पेज खोलें' });
+      if (data.length > pageSize) {
+        rows.push({ id: 'page:' + data[pageSize - 1].id, name: 'अगले डिज़ाइन देखें', description: 'कैटलॉग का अगला पेज खोलें' });
       } else if (uuid.test(cursor) || rows.length === 0) {
         rows.push({ id: 'page:start', name: rows.length ? 'शुरू से देखें' : 'कैटलॉग फिर देखें',
           description: rows.length ? 'पहला पेज खोलें' : 'इस पेज पर अभी कोई डिज़ाइन नहीं है' });
       }
+      if (includeMenu) rows.push(menuOption);
       return reply('catalog', '', { data: rows });
     }
 
@@ -318,11 +324,13 @@ Deno.serve(async request => {
         if (cart && removalPage !== undefined) {
           const { data } = await db.from('products').select('id,sku,name_hi,name_en').in('id', cartProductIds(cart.rows));
           const products = new Map((data ?? []).map(product => [listingProductKey(product.id), product]));
-          return reply('cart_options', '', {data: basketRemovalOptions(cart, products, removalPage)});
+          const options = basketRemovalOptions(cart, products, removalPage, includeMenu);
+          return reply('cart_options', '', {data: includeMenu ? [...options, menuOption] : options});
         }
         const {data:product,error}=await findPublishedProduct(sku);
         if (error || (!product && !cart)) return reply('invalid',refresh,{data:[]});
-        return reply('cart_options','',{data:basketOptions(sku,product ?? undefined,cart,body.choice)});
+        const options = basketOptions(sku, product ?? undefined, cart, body.choice, includeMenu);
+        return reply('cart_options', '', {data: includeMenu ? [...options, menuOption] : options});
       }
 
       const token=cart?body.cart:'';
