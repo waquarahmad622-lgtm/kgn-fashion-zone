@@ -409,11 +409,24 @@ Deno.serve(async request => {
           if (current) current.pieces += pieces;
           else bySize.set(key, {name: row.name, size: row.size, rate: row.rate, pieces});
         }
-        const lines = [...bySize.values()].map(row =>
-          row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
-        return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
-          '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
-          '\n'+review.instruction].join('\n'),{...review.fields,cart_token:token});
+        const sized = [...bySize.values()];
+        const total = 'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal);
+        const delivery = '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।';
+        const detailed = ['आपके कार्ट का बिल', ...sized.map(row =>
+          row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate)),
+          total, delivery, '\n'+review.instruction].join('\n');
+        let message = detailed;
+        if (body.confirmation_mode==='button' && message.length>1024) {
+          // Botbiz places this text in a WhatsApp interactive list with a 1024-character body.
+          const compact = ['आपके कार्ट का बिल', ...sized.map(row =>
+            row.name.trim().slice(0, 14)+' · '+row.size+' × '+row.pieces+' · '+rupees(row.pieces*row.rate)),
+            total, delivery, '\n'+review.instruction].join('\n');
+          message = compact.length<=1024 ? compact : [
+            'आपके कार्ट का बिल · '+sized.length+' डिज़ाइन–साइज़ चयन',
+            total, 'आइटम देखने या बदलने के लिए «बिल के विकल्प» खोलें।', delivery, '\n'+review.instruction,
+          ].join('\n');
+        }
+        return reply('review',message,{...review.fields,cart_token:token});
       }
       const edited=typeof body.choice==='string' ? basketQuantitySelection.exec(body.choice) : null;
       if (edited && edited[2]!==cart?.nonce) {

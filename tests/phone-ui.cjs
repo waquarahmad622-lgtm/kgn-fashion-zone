@@ -25,7 +25,27 @@ const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8'),tick=()=>new P
  // Delivery contact stays in the authorized admin view and copies a useful address label.
  const admin=new JSDOM('<section id="inventoryPanel"></section>',{url:'https://example.test/admin.html',runScripts:'outside-only'}),a=admin.window;await tick();let copied='';a.esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));a.sessionUser={id:'admin'};a.loadAdmin=async()=>{};
  const row={id:'test-order',buyer_name:'Test buyer',address:'10 Test Road',city:'Test City',pincode:'272175',phone:'9000000000',items:[],subtotal_paise:33000,shipping_paise:0,status:'confirmed',payment_method:'online',payment_status:'unpaid',created_at:new Date().toISOString(),phone_verified_at:null};
- a.db={from:table=>({select:()=>table==='kgn_commerce_settings'?{eq:()=>({maybeSingle:async()=>({data:{orders_enabled:true,online_enabled:true}})})}:{order:()=>({limit:async()=>({data:[row]})})}})};Object.defineProperty(a.navigator,'clipboard',{value:{writeText:async value=>copied=value}});
- a.eval(read('admin-orders.js'));await a.loadAdmin();assert.equal(a.document.querySelector('a[href^="tel:"]').href,'tel:+919000000000');assert.ok(!a.document.querySelector('.kgn-delivery-contact').textContent.includes('✓ OTP verified'));await a.document.querySelector('[data-delivery]').onclick();for(const value of ['10 Test Road','272175','Mobile: +91 9000000000','test-order'])assert.ok(copied.includes(value));row.phone_verified_at=new Date().toISOString();await a.loadAdmin();assert.ok(a.document.querySelector('.kgn-delivery-contact').textContent.includes('✓ OTP verified'));a.close();
+ a.db={from:table=>({select:()=>{
+   if(table==='kgn_commerce_settings')return {eq:()=>({maybeSingle:async()=>({data:{orders_enabled:true,online_enabled:true}})})};
+   return {
+     order:()=>({limit:async()=>({data:table==='kgn_orders'?[row]:[]})}),
+     in:async(key, ids)=>{assert.equal(key,'id');assert.deepEqual(Array.from(ids),[row.id]);return {data:[row]};},
+   };
+ }})};
+ Object.defineProperty(a.navigator,'clipboard',{value:{writeText:async value=>copied=value}});
+ a.eval(read('admin-orders.js'));
+ await a.loadAdmin();
+ const history=a.document.querySelector('details[data-customer]');
+ assert.ok(history,'The admin customer group is listed');
+ history.open=true;
+ await tick();
+ assert.equal(a.document.querySelector('a[href^="tel:"]').href,'tel:+919000000000');
+ assert.ok(!a.document.querySelector('.kgn-delivery-contact').textContent.includes('✓ OTP verified'));
+ await a.document.querySelector('[data-delivery]').onclick();
+ for(const value of ['10 Test Road','272175','Mobile: +91 9000000000','test-order'])assert.ok(copied.includes(value));
+ row.phone_verified_at=new Date().toISOString();
+ await a.loadAdmin();
+ assert.ok(a.document.querySelector('.kgn-delivery-contact').textContent.includes('✓ OTP verified'));
+ a.close();
  console.log('PASS mobile OTP: manual/autofill, resend limits, changed-number race, memory-only session, safe address preview and admin call/copy');
 })().catch(e=>{console.error(e);process.exitCode=1});
