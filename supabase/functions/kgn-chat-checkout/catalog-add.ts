@@ -451,6 +451,17 @@ export async function manageAdminMenu(
   const details = message(input.details);
   const run = (command: string) => manageListing(db, phone, command, setVisibility);
 
+  if (choice === 'माल वापस लें') {
+    const fields = details.split('|').map(field => field.trim());
+    const [sku = '', size = '', quantity = '', reference = ''] = fields;
+    const valid = fields.length === 4 && /^[A-Z0-9][A-Z0-9._-]{0,39}$/i.test(sku) &&
+      /^[A-Z0-9][A-Z0-9-]{0,19}$/i.test(size) &&
+      /^[0-9]{1,8}$/.test(quantity) && Number(quantity) >= 1 && Number(quantity) <= 10_000_000 &&
+      /^[A-Z0-9][A-Z0-9_-]{0,31}$/i.test(reference);
+    if (!valid) return 'वापस आए माल के लिए SKU | साइज़ | पीस | रिटर्न रेफ़रेंस भेजें। उदाहरण: KGN-005 | 16-18 | 3 | RET-123। कुल स्टॉक के लिए साइज़ की जगह TOTAL लिखें।';
+    return run(`MOVE ${sku} ${size} RETURN ${quantity} ${reference} YES`);
+  }
+
   if (choice === 'जानकारी बदलें' && /^HSNPARTS(?:\s*\||\s*$)/i.test(details)) return run(details);
   if (choice === 'नया ड्राफ़्ट बनाएँ' || choice === 'जानकारी बदलें') {
     const verb = choice === 'नया ड्राफ़्ट बनाएँ' ? 'NEW' : 'EDIT';
