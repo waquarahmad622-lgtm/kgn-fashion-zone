@@ -3,7 +3,7 @@ import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
 import { buildGalleryResponse, emptyGalleryFields } from './catalog-gallery.mjs';
-import { basketOptions, basketRemovalOptions, basketRemovalPage, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
+import { basketOptions, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -312,27 +312,40 @@ Deno.serve(async request => {
       const token=cart?body.cart:'';
       const prompt='आगे बढ़ने के लिए नीचे «साइज़ व पीस चुनें» खोलें और पहला विकल्प «एक साथ बिल देखें» चुनें। वहीं से और साइज़ या डिज़ाइन भी जोड़ सकते हैं।';
       if (removalPage !== undefined) {
-        return cart
-          ? reply('cart_open', 'नीचे का मेन्यू खोलकर वह आइटम और साइज़ चुनें जिसे आप हटाना चाहते हैं।', {cart_token: token})
-          : reply('cart_open', 'कार्ट खाली है। साइज़ और पीस चुनें।', {cart_token: 'cleared'});
+        if (!cart) return reply('cart_open','कार्ट खाली है। साइज़ और पीस चुनें।',{cart_token:'cleared'});
+        const selection=typeof body.choice==='string' ? basketRemovalSelection(cart,body.choice) : undefined;
+        const selectedCount=(selection ?? cart.removal)?.length ?? 0;
+        const updated=selection
+          ? await issueBasket(await key,shopper,policy,cart.rows,now,undefined,cart.nonce,selection)
+          : token;
+        const instructions=selectedCount
+          ? selectedCount+' आइटम चुने हैं। और चुनें या मेन्यू में «एक साथ हटाएँ» दबाएँ।'
+          : 'नीचे का मेन्यू खोलें और हटाने वाले आइटम एक-एक करके चुनें। फिर «एक साथ हटाएँ» दबाएँ।';
+        return reply('cart_open',instructions,{cart_token:updated});
       }
-      if (typeof body.choice === 'string' && body.choice.startsWith('cart:remove:')) {
-        const rows = cart && basketWithoutRow(cart, body.choice);
-        if (!rows) {
+      const applyRemoval=body.choice==='cart:remove-apply';
+      if (applyRemoval || (typeof body.choice==='string' && body.choice.startsWith('cart:remove:'))) {
+        const rows=cart && (applyRemoval
+          ? (cart.removal?.length ? cart.rows.filter((_,index)=>!cart.removal?.includes(index)) : undefined)
+          : basketWithoutRow(cart,body.choice));
+        if (!cart || !rows) {
           return reply('cart_open', cart ? 'यह आइटम अब कार्ट में नहीं है।' : 'कार्ट खाली है। साइज़ और पीस चुनें।',
             {cart_token: token || 'cleared'});
         }
-        if (!rows.length) return reply('cart_open', 'आख़िरी आइटम हट गया। कार्ट अब खाली है।', {cart_token: 'cleared'});
+        if (!rows.length) return reply('cart_open','चुने हुए आइटम हट गए। कार्ट अब खाली है।',{cart_token:'cleared'});
         const bill = await priceCart(rows);
         const summary = bill ? basketSummary(bill) : 'बाकी आइटम कार्ट में हैं। उनमें से कुछ की उपलब्धता बदल गई है।';
         const updated = await issueBasket(await key, shopper, policy, rows, now);
-        return reply('cart_open', 'चुना हुआ आइटम हट गया।\n\n' + summary + '\n\n' + prompt, {cart_token: updated});
+        return reply('cart_open',(cart.rows.length-rows.length)+' आइटम हटाए गए।\n\n'+summary+'\n\n'+prompt,{cart_token:updated});
       }
       if (body.choice==='cart:clear') return reply('cart_open','कार्ट खाली है। फिर से साइज़ और पीस चुनें।',{cart_token:'cleared'});
       if (body.choice==='cart:designs') return reply('cart_designs','अगला डिज़ाइन चुनें।',{cart_token:token});
       if (body.choice === 'cart:back' || (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice))) {
         const current = cart ? await priceCart(cart.rows) : undefined;
-        return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:token});
+        const updated=body.choice==='cart:back' && cart?.removal?.length
+          ? await issueBasket(await key,shopper,policy,cart.rows,now,undefined,cart.nonce)
+          : token;
+        return reply('cart_open',current?basketSummary(current)+'\n\n'+prompt:'साइज़ और पीस चुनें।',{cart_token:updated});
       }
       if (body.choice==='cart:bill') {
         if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});

@@ -1,7 +1,7 @@
 import { hex, listVariants, pricedSelection, totalStockLimit, rupees, validProductKey, type Product } from './checkout.ts';
 
 export type Row = { sku: string; size: string; pack: number; pieces: number };
-export type Basket = { rows: Row[]; expires: number; nonce: string; subtotal?: number };
+export type Basket = { rows: Row[]; expires: number; nonce: string; subtotal?: number; removal?: number[] };
 const asBytes = new TextEncoder();
 const encode = (s: string) => btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const maxRows = 21;
@@ -15,11 +15,13 @@ export function rowFromVariant(sku: string, value: unknown): Row | undefined {
   return { sku,size:parsed[2],pack:Number(parsed[3]),pieces:Number(parsed[4]) };
 }
 
-export async function issueBasket(key: CryptoKey, shopper: string, policy: string, rows: Row[], now: number, subtotal?: number, cartNonce?: string) {
+export async function issueBasket(key: CryptoKey, shopper: string, policy: string, rows: Row[], now: number, subtotal?: number, cartNonce?: string, removal: number[] = []) {
   const tag = subtotal === undefined ? 'cart' : 'bill';
   const expiry = now + (tag === 'cart' ? 1800 : 600);
   const nonce = cartNonce ?? hex(crypto.getRandomValues(new Uint8Array(12)));
-  const payload = encode([expiry, nonce, subtotal ?? '', rows.map(r => [r.sku,r.size,r.pack,r.pieces].join(':')).join(',')].join('|'));
+  const parts = [expiry, nonce, subtotal ?? '', rows.map(r => [r.sku,r.size,r.pack,r.pieces].join(':')).join(',')];
+  if (tag === 'cart' && removal.length) parts.push(removal.join(','));
+  const payload = encode(parts.join('|'));
   const signature = await crypto.subtle.sign('HMAC', key, asBytes.encode('kgn-wa-' + tag + '-v2\n' + shopper + '\n' + policy + '\n' + payload));
   return [tag, payload, hex(new Uint8Array(signature))].join('.');
 }
@@ -33,9 +35,9 @@ export async function readBasket(key: CryptoKey, shopper: string, policy: string
   if (!await crypto.subtle.verify('HMAC',key,signature,data)) return;
   let decoded: string;
   try { decoded=atob(fields[2].replaceAll('-', '+').replaceAll('_', '/')); } catch { return; }
-  const [rawExpiry, nonce, rawTotal, encoded, ...rest] = decoded.split('|');
+  const [rawExpiry, nonce, rawTotal, encoded, encodedRemoval, ...rest] = decoded.split('|');
   const expires = Number(rawExpiry), subtotal = rawTotal ? Number(rawTotal) : undefined;
-  if (rest.length || !Number.isSafeInteger(expires) || expires < now ||
+  if (rest.length || (kind === 'bill' && encodedRemoval !== undefined) || !Number.isSafeInteger(expires) || expires < now ||
       expires > now+(kind==='cart'?1800:600) || !/^[a-f0-9]{24}$/.test(nonce)) return;
   if (kind==='bill' ? !Number.isSafeInteger(subtotal) || subtotal! < 1 || subtotal! > maxSubtotal : rawTotal !== '') return;
   const items = encoded?.split(',') ?? [];
@@ -46,7 +48,11 @@ export async function readBasket(key: CryptoKey, shopper: string, policy: string
     if (!match || !validProductKey(match[1]) || rows.some(row=>row.sku===match[1]&&row.size===match[2])) return;
     rows.push({sku:match[1],size:match[2],pack:Number(match[3]),pieces:Number(match[4])});
   }
-  return { rows, expires, nonce, subtotal };
+  if (encodedRemoval === undefined) return { rows, expires, nonce, subtotal };
+  if (!/^\d{1,2}(,\d{1,2})*$/.test(encodedRemoval)) return;
+  const removal = encodedRemoval.split(',').map(Number);
+  if (new Set(removal).size !== removal.length || removal.some(index => index >= rows.length)) return;
+  return { rows, expires, nonce, subtotal, removal };
 }
 
 export function resolveRows(products: Map<string, Product>, rows: Row[]) {
@@ -102,7 +108,7 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
   }
   options.push({id:'cart:designs',name:'और डिज़ाइन जोड़ें',description:'कैटलॉग में लौटें और कार्ट में दूसरा डिज़ाइन जोड़ें'});
   if (basket?.rows.length) {
-    options.push({id:'cart:remove',name:'आइटम हटाएँ',description:'कार्ट से कोई एक डिज़ाइन और साइज़ हटाएँ'});
+    options.push({id:'cart:remove',name:'आइटम हटाएँ',description:'एक या अधिक डिज़ाइन और साइज़ चुनकर हटाएँ'});
     options.push({id:'cart:clear',name:'कार्ट खाली करें',description:'इसी डिज़ाइन से फिर शुरू करें'});
   }
   return options;
@@ -111,9 +117,22 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
 export function basketRemovalPage(choice: unknown) {
   if (choice === 'cart:remove') return 0;
   if (typeof choice === 'string') {
-    const page = /^cart:remove-page:(\d{1,2})$/.exec(choice)?.[1];
+    const page = /^cart:remove-page:(\d{1,2})$/.exec(choice)?.[1] ?? removalSelection.exec(choice)?.[2];
     if (page) return Number(page);
   }
+}
+
+const removalSelection = /^cart:(mark|unmark):(\d{1,2}):([A-Z0-9-]{1,33}):([A-Z0-9-]{1,20})$/;
+
+export function basketRemovalSelection(basket: Basket, choice: string) {
+  const match = removalSelection.exec(choice);
+  if (!match) return;
+  const index = basket.rows.findIndex(row => row.sku === match[3] && row.size === match[4]);
+  if (index === -1) return;
+  const selection = new Set(basket.removal ?? []);
+  if (match[1] === 'mark') selection.add(index);
+  else selection.delete(index);
+  return [...selection];
 }
 
 function removalChoice(row: Row) {
@@ -125,17 +144,18 @@ export function basketRemovalOptions(
   products: Map<string, Pick<Product, 'sku' | 'name_hi' | 'name_en'>>,
   page: number,
 ) {
-  const pageSize = 8;
+  const pageSize = 7;
   const lastPage = Math.ceil(basket.rows.length / pageSize) - 1;
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
-  const choices = basket.rows.slice(start, start + pageSize).map(row => {
+  const choices = basket.rows.slice(start, start + pageSize).map((row, index) => {
+    const selected = basket.removal?.includes(start + index) ?? false;
     const product = products.get(row.sku);
     const name = product?.name_hi || product?.name_en || product?.sku || 'पुराना डिज़ाइन';
     const description = [product?.sku, name, row.pieces + ' पीस'].filter(Boolean).join(' · ');
     return {
-      id: removalChoice(row),
-      name: [...('साइज़ ' + row.size)].slice(0, 24).join(''),
+      id: ['cart',selected?'unmark':'mark',currentPage,row.sku,row.size].join(':'),
+      name: [...((selected?'✓ ':'')+'साइज़ '+row.size)].slice(0,24).join(''),
       description: [...description].slice(0, 72).join(''),
     };
   });
@@ -147,7 +167,14 @@ export function basketRemovalOptions(
       description: 'कार्ट में दूसरे चुने आइटम देखें',
     });
   }
-  choices.push({ id: 'cart:back', name: 'कार्ट में लौटें', description: 'अपने चुने आइटम रखें' });
+  if (basket.removal?.length) {
+    choices.unshift({
+      id: 'cart:remove-apply',
+      name: 'एक साथ हटाएँ',
+      description: basket.removal.length + ' चुने हुए आइटम कार्ट से हटाएँ',
+    });
+  }
+  choices.push({ id: 'cart:back', name: 'कार्ट में लौटें', description: 'हटाने का चयन रद्द करें' });
   return choices;
 }
 
