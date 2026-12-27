@@ -17,7 +17,18 @@ assert.equal(buildGalleryResponse([row(1)],false,()=> "https://bad.test/private.
 assert.equal(buildGalleryResponse([1,2,3,4,5].map(row),false,img).fields.next_cursor,"page:"+row(4).id);
 assert.equal(buildGalleryResponse([],false,img).fields.photo_1,"");
 assert.ok(buildGalleryResponse([{...row(1),size_rates:{"16-18":"135","20-24":NaN}}],true,img).fields.cards[0].caption.includes("टीम"));
-console.log("Gallery privacy, pagination, registration, rate and photo guards passed");
+assert.equal(approved.fields.button_label_1,"यह डिज़ाइन खरीदें");
+assert.equal(new URL(approved.fields.button_url_1).searchParams.get("product"),row(1).id);
+assert.doesNotMatch(approved.fields.button_body_1,/https?:\/\//);
+assert.equal(approved.fields.button_url_2,"");
+assert.equal(approved.fields.button_label_2,"");
+assert.equal(approved.fields.button_body_2,"");
+for(let i=1;i<=4;i++){
+  assert.equal(guest.fields["button_label_"+i],"दुकान रजिस्टर करें");
+  assert.equal(guest.fields["button_url_"+i],guest.fields.registration_url);
+  assert.doesNotMatch(guest.fields["button_body_"+i],/https?:\/\/|₹/);
+}
+console.log("Gallery privacy, pagination, registration, rate, photo and URL button guards passed");
 
 // The existing registration gate controls the two nested catalogue actions.
 assert.equal(approved.fields.rate_pack_button,"थोक रेट और पैक");

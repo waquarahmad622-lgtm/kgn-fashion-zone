@@ -93,13 +93,15 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
   const perPage = basket ? 5 : 6;
   const offset = Math.min(Number(number ?? '0'), Math.max(0, Math.ceil(all.length/perPage)-1))*perPage;
   const options = all.slice(offset,offset+perPage);
+  if (basket?.rows.length) {
+    options.unshift({id:'cart:bill',name:'एक साथ बिल देखें',description:'सभी चुने साइज़ की समीक्षा करें'});
+  }
   if (all.length>perPage) {
     const page = (offset+perPage)<all.length ? offset/perPage+1 : 0;
     options.push({id:'cart:page:'+page,name:page?'और साइज़ देखें':'पहले साइज़ देखें',description:'डिज़ाइन के और विकल्प खोलें'});
   }
   options.push({id:'cart:designs',name:'और डिज़ाइन जोड़ें',description:'कैटलॉग में लौटें और कार्ट में दूसरा डिज़ाइन जोड़ें'});
   if (basket?.rows.length) {
-    options.push({id:'cart:bill',name:'एक साथ बिल देखें',description:'सभी चुने साइज़ की समीक्षा करें'});
     options.push({id:'cart:remove',name:'आइटम हटाएँ',description:'कार्ट से कोई एक डिज़ाइन और साइज़ हटाएँ'});
     options.push({id:'cart:clear',name:'कार्ट खाली करें',description:'इसी डिज़ाइन से फिर शुरू करें'});
   }

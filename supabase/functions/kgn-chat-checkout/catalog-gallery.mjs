@@ -7,6 +7,9 @@ export function emptyGalleryFields() {
     fields["photo_"+i]="";
     fields["caption_"+i]="";
     fields["product_"+i]="";
+    fields["button_body_"+i]="";
+    fields["button_label_"+i]="";
+    fields["button_url_"+i]="";
   }
   return fields;
 }
@@ -49,11 +52,12 @@ export function buildGalleryResponse(rows, approved, imageUrlFor) {
       if(!rates)lines.push("थोक भाव के लिए टीम से बात करें।");
       caption=lines.join("\n");
     }
-    // The existing image sender supports captions. Keep each action with its photo.
-    const action=approved===true
-      ? "यह डिज़ाइन खरीदें\n"+storeUrl+"?product="+row.id.toLowerCase()
-      : "दुकान रजिस्टर करें\n"+registrationUrl;
-    cards.push({id:productId,image_url:imageUrl,caption:caption+"\n\n"+action});
+    const label=approved===true?"यह डिज़ाइन खरीदें":"दुकान रजिस्टर करें";
+    const url=approved===true?storeUrl+"?product="+row.id.toLowerCase():registrationUrl;
+    // The native button layout uses body, label and URL separately. The image sender
+    // still needs a full caption until the provider's button path is configured.
+    cards.push({id:productId,image_url:imageUrl,caption:caption+"\n\n"+label+"\n"+url,
+      button_body:caption,button_label:label,button_url:url});
   }
   const next=rows.length>max&&uuid.test(rows[max-1]?.id||"")?"page:"+rows[max-1].id:"";
   const fields={...emptyGalleryFields(),...galleryMenuActions(approved),cards,card_count:cards.length,missing_photo_count:missing,next_cursor:next,registration_url:approved===true?"":registrationUrl,registration_button:approved===true?"":"दुकान रजिस्टर करें"};
@@ -62,6 +66,9 @@ export function buildGalleryResponse(rows, approved, imageUrlFor) {
     fields["photo_"+(i+1)]=card?.image_url||"";
     fields["caption_"+(i+1)]=card?.caption||"";
     fields["product_"+(i+1)]=card?.id||"";
+    fields["button_body_"+(i+1)]=card?.button_body||"";
+    fields["button_label_"+(i+1)]=card?.button_label||"";
+    fields["button_url_"+(i+1)]=card?.button_url||"";
   }
   const message=approved===true?"मंज़ूर दुकानदारों के लिए थोक भाव। ऑर्डर करते समय वर्तमान भाव और स्टॉक दोबारा जाँचे जाएंगे।":registrationHint;
   return {state:approved===true?"gallery_approved":"gallery_registration",message:(cards.length?message:"इस पेज पर अभी भाव-मुक्त फोटो उपलब्ध नहीं हैं। "+message)+(missing?" कुछ फोटो उपलब्ध नहीं हैं।":""),fields};
