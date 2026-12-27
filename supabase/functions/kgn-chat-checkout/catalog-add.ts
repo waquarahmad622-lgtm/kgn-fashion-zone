@@ -120,7 +120,7 @@ type Item = {
   stock_qty: number | null; is_new: boolean; is_featured: boolean; hsn?: string | null;
   hsn_parts?: HsnGroup[] | null; size_options?: string[];
 };
-type Result = { status: string; item?: Item; balance?: number };
+type Result = { status: string; item?: Item; balance?: number; message?: string };
 type Input = { details?: unknown; photo?: unknown };
 
 function message(value: unknown) {
@@ -268,6 +268,7 @@ export function listingDetails(value: unknown) {
 
 async function callDraft(db: Store, sku: string, action: string, data: object): Promise<Result> {
   const result = await db.rpc('kgn_whatsapp_catalog_draft', { p_phone: owner, p_sku: sku, p_action: action, p_data: data });
+  if (result.error?.code === 'KGN01') return { status: 'bundle_required', message: result.error.message };
   if (result.error) return { status: action === 'stock' && (result.error.code === '22023' || result.error.code === '23514') ? 'stock_rejected' : 'unknown' };
   return result.data ?? { status: 'unknown' };
 }
@@ -281,6 +282,7 @@ function outcome(result: Result, sku: string) {
     case 'stock_rejected': return 'स्टॉक पहले से दर्ज है या मात्रा सही नहीं है। बदलाव के लिए ऐप का Inventory खोलें।';
     case 'duplicate': return sku + ' एक नया SKU होना चाहिए। मौजूदा SKU बदलने के लिए EDIT इस्तेमाल करें।';
     case 'missing': return sku + ' कैटलॉग में नहीं मिला।';
+    case 'bundle_required': return result.message || 'हर साइज़ के लिए सही बंडल चुनें।';
     case 'photo_required': return 'Publish करने के लिए कम से कम एक असली फ़ोटो रखें। हटाने से पहले HATAO इस्तेमाल करें।';
     case 'hsn_required': return 'Publish करने से पहले EDIT में सही HSN दर्ज करें। HSN भेजकर आइटम के नाम और शर्तें देखें।';
     case 'stale': return 'इस लिस्टिंग में अभी बदलाव हुआ है। STATUS देखकर फिर कोशिश करें।';

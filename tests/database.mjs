@@ -7,7 +7,21 @@ insert into public.products values('${pid}','TEST','Test dress','टेस्ट
 alter table public.products enable row level security;create policy published on public.products for select using(published);create policy owner_edit on public.products for all to authenticated using(auth.uid()='${owner}') with check(auth.uid()='${owner}');grant select on public.products to anon,authenticated;grant update,insert on public.products to authenticated;
 create table public.stock_audit(product_id uuid,quantity int,note text);create function public.kgn_stock_action(p_product_id uuid,p_action text,p_quantity int,p_note text) returns integer language plpgsql security definer as $$declare n int;begin if auth.uid()<>'${owner}' then raise exception 'Admin only';end if;update public.products set stock_qty=stock_qty-p_quantity where id=p_product_id and stock_qty>=p_quantity returning stock_qty into n;if n is null then raise exception 'Insufficient stock';end if;insert into public.stock_audit values(p_product_id,p_quantity,p_note);return n;end$$;`);
 await db.exec(`create schema private;grant usage on schema private to anon,authenticated;create function private.is_kgn_admin() returns boolean language sql security definer set search_path='' as $$select exists(select 1 from public.admin_users where user_id=auth.uid())$$;create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);create table storage.objects(id uuid,bucket_id text,name text);alter table storage.objects enable row level security;`);
-for(const f of readdirSync(new URL('../supabase/migrations/',import.meta.url)).sort())await db.exec(readFileSync(new URL('../supabase/migrations/'+f,import.meta.url),'utf8'));
+// PGlite runs the SQL locally without Supabase's scheduler, network extension or Vault.
+await db.exec(`create schema cron;
+create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
+create schema net;
+create function net.http_post(url text, body jsonb, headers jsonb, timeout_milliseconds integer) returns bigint
+language plpgsql as $$begin raise exception 'Outbound network forbidden in local tests'; end$$;
+create schema vault;
+create table vault.decrypted_secrets(name text,decrypted_secret text);`);
+for(const f of readdirSync(new URL('../supabase/migrations/',import.meta.url)).sort()){
+  const migration=readFileSync(new URL('../supabase/migrations/'+f,import.meta.url),'utf8');
+  await db.exec(f==='20261218062336_kgn_enable_async_order_webhooks.sql'
+    ? migration.replace('create extension if not exists pg_net with schema extensions;', '')
+    : migration);
+}
+
 const check=async(name,fn)=>{await fn();passed++;console.log('PASS',name)};
 const rejected=async(sql,args,pattern)=>assert.rejects(()=>db.query(sql,args),pattern);
 await check('rollout activates retailer price boundary',async()=>assert.equal((await db.query('select retailer_access_required from kgn_commerce_settings')).rows[0].retailer_access_required,true));
@@ -137,6 +151,25 @@ await check('retailer cannot disable cleanup or alter another order hold',async(
 await check('customer cannot read encrypted Drive connections or call their service RPC',async()=>{await assert.rejects(()=>db.query('select * from private.kgn_drive_connections'),/permission denied/);await assert.rejects(()=>db.query('select kgn_drive_connection($1,$2)',[phoneUser,'get']),/permission denied/)});
 await check('owner-facing proof deletion cannot be forged by editing proof_path',()=>assert.rejects(()=>db.query("update kgn_retailers set proof_path=''"),/permission denied/));
 await db.exec('reset role');
+await check('published future listings must provide a matching pack for every size',async()=>{
+  await db.exec('begin');
+  try {
+    await db.query("update products set published=false,size_options=array['20-30','28-32'],pack_options=array[3],size_original_rates=jsonb_build_object() where id=$1",[pid]);
+    await rejected('update products set published=true where id=$1',[pid],/साइज़ 20-30/);
+  } finally {
+    await db.exec('rollback');
+  }
+});
+await check('a future listing with all 21 supported sizes and matching packs can publish',async()=>{
+  await db.exec('begin');
+  try {
+    const sizes=['0-0','16-18','20-20','20-24','26-30','32-34','32-36','38-40','32-32','20-30','22-32','28-32','32-40','34-36','S','M','L','XL','XXL','XXXL','4XL'];
+    const result=await db.query('update products set published=true,size_options=$2,pack_options=array[3,4,5,6],size_original_rates=jsonb_build_object() where id=$1 returning size_options',[pid,sizes]);
+    assert.deepEqual(result.rows[0]?.size_options,sizes);
+  } finally {
+    await db.exec('rollback');
+  }
+});
 console.log(`${passed} database/security scenarios passed`);
 await db.close();
   

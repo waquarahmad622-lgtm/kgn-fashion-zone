@@ -22,4 +22,14 @@ check('pending WhatsApp delivery preserves billing address without fabricated sh
 check('verified payment still requires a real date and consistent status',()=>{const f=setup();assert.throws(()=>f.api.render({...issued,paid_at:null}),/payment verification/);assert.throws(()=>f.api.render({...issued,payment_status:'unpaid'}),/payment verification/)});
 check('amount mismatch still rejected',()=>{const f=setup();assert.throws(()=>f.api.render({...issued,subtotal_paise:1}),/Receipt total/)});
 check('clear removes previous issue date, items, signature and stamp',()=>{const f=setup();f.api.render(issued);f.api.clear();assert.equal(f.node('issueDate').textContent,'');assert.equal(f.node('items').children.length,0);assert.equal(f.node('issuerSignature').attrs.src,undefined);assert.equal(f.node('issuerStamp').attrs.src,undefined);assert.match(f.node('billState').textContent,/प्रारूप/)});
+check('A crore-scale Indian invoice preserves exact paise and words',()=>{
+ const fixture=setup();
+ const items=[{...issued.items[0],quantity:10000,rate_paise:1_234_567},{...issued.items[0],quantity:7,rate_paise:113}];
+ const expected=12_345_670_791;
+ assert.equal(items.reduce((sum,row)=>sum+BigInt(row.quantity)*BigInt(row.rate_paise),0n),BigInt(expected));
+ fixture.api.render({...issued,items,subtotal_paise:expected,shipping_paise:0,payment_verified:false,payment_status:'unpaid',paid_at:null});
+ assert.equal(fixture.node('total').textContent,'₹12,34,56,707.91');
+ assert.equal(fixture.node('totalWords').textContent,'Twelve Crore Thirty Four Lakh Fifty Six Thousand Seven Hundred Seven Rupees and Ninety One Paise Only');
+ assert.throws(()=>fixture.api.render({...issued,items,subtotal_paise:expected+1}),/Receipt total/);
+});
 console.log(`${n}/${n} offline renderer checks passed`);
