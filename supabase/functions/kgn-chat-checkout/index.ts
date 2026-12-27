@@ -58,6 +58,16 @@ function reply(state: string, message: string, fields: Record<string, unknown> =
   });
 }
 
+function paymentReview(quoteToken: string, buttonMode: boolean) {
+  const code = confirmationCode(quoteToken);
+  return {
+    instruction: buttonMode
+      ? 'रकम और पीस जाँच लें। Razorpay लिंक के लिए 10 मिनट के भीतर «भुगतान करें» दबाएँ।'
+      : 'ऑर्डर की पुष्टि के लिए 10 मिनट के भीतर यही कोड भेजें: ' + code,
+    fields: buttonMode ? { quote_token: quoteToken, confirmation_code: code } : { quote_token: quoteToken },
+  };
+}
+
 function allowedPaymentURL(raw: unknown) {
   if (typeof raw !== 'string') return '';
   try {
@@ -329,10 +339,11 @@ Deno.serve(async request => {
         const bill=await priceCart(cart.rows);
         if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
         const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
+        const review=paymentReview(billToken,body.confirmation_mode==='button');
         const lines=bill.lines.map(row=>row.name+' · '+row.size+' · '+row.pieces+' पीस × '+rupees(row.rate)+' = '+rupees(row.pieces*row.rate));
         return reply('review',['आपके कार्ट का बिल',...lines,'कुल '+bill.quantity+' पीस · देय '+rupees(bill.subtotal),
           '\nभुगतान की पुष्टि के बाद पूरा डिलीवरी पता और मोबाइल नंबर दें। डिलीवरी शुल्क कूरियर को अलग दें।',
-          '\nऑर्डर की पुष्टि के लिए 10 मिनट के भीतर यही कोड भेजें: '+confirmationCode(billToken)].join('\n'),{quote_token:billToken,cart_token:token});
+          '\n'+review.instruction].join('\n'),{...review.fields,cart_token:token});
       }
       const row=rowFromVariant(sku,body.choice);
       if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
@@ -362,7 +373,8 @@ Deno.serve(async request => {
       const price = product && pricedSelection(product, selection);
       if (!product || !price) return reply('invalid', refresh);
       const quoteToken = await signQuote(await key, shopper, policy, selection, price.subtotal, now);
-      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\n\nयह ऑर्डर पक्का करने के लिए अगले 10 मिनट में यही कोड भेजें: ${confirmationCode(quoteToken)}`, { quote_token: quoteToken });
+      const review=paymentReview(quoteToken,body.confirmation_mode==='button');
+      return reply('review', `${product.name_hi || product.name_en} ${product.sku ? `(${product.sku})` : ''}\nसाइज़ ${selection.size} · ${selection.pack} पीस वाला बंडल · हर बंडल में चुने ${selection.pieces} पीस\n${selection.bundles} बंडल · कुल ${price.quantity} पीस × ${rupees(price.ratePaise)} · देय ${rupees(price.subtotal)}\n\nडिलीवरी रजिस्टर दुकान के पते पर होगी (${city}, पिन ${selection.pin})। डिलीवरी शुल्क कूरियर को अलग दें। पुष्टि पर ऑर्डर की सूचना और रसीद इसी WhatsApp पर आएगी।\n\n${review.instruction}`, review.fields);
     }
 
     // The existing checkout owns stock reservation, repricing, deduplication and payment reconciliation.
