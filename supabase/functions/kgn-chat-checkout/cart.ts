@@ -98,7 +98,7 @@ const quantityMenu = /^cart:qty:(add|set):(\d{1,2})$/;
 export const basketQuantityMenu = (choice: unknown) => typeof choice==='string' ? quantityMenu.exec(choice) : null;
 export const basketQuantitySelection = /^cart:pick:(add|set):([a-f0-9]{24}):([A-Z0-9_-]+)$/;
 
-export function basketOptions(sku: string, product: Product | undefined, basket: Basket|undefined, chooser: unknown) {
+export function basketOptions(sku: string, product: Product | undefined, basket: Basket|undefined, chooser: unknown, reserveMenuRow = false) {
   const designKey=product ? listingProductKey(product.id) : '';
   const selectedSizes=new Set(basket?.rows.filter(row=>row.sku===designKey||row.sku===sku).map(row=>row.size));
   const hasDesign=selectedSizes.size>0;
@@ -113,7 +113,7 @@ export function basketOptions(sku: string, product: Product | undefined, basket:
     }) === i;
   });
   // Leave room for both quantity actions, cart actions and pagination.
-  const perPage=mode ? 5 : hasDesign ? 3 : basket ? 5 : 6;
+  const perPage=mode ? 5 : hasDesign ? (reserveMenuRow ? 2 : 3) : basket ? (reserveMenuRow ? 4 : 5) : 6;
   const offset = Math.min(Number(number ?? '0'), Math.max(0, Math.ceil(all.length/perPage)-1))*perPage;
   const options = all.slice(offset,offset+perPage);
   if (mode && basket) {
@@ -178,8 +178,9 @@ export function basketRemovalOptions(
   basket: Basket,
   products: Map<string, Pick<Product, 'sku' | 'name_hi' | 'name_en'>>,
   page: number,
+  reserveMenuRow = false,
 ) {
-  const pageSize = 7;
+  const pageSize = reserveMenuRow ? 6 : 7;
   const lastPage = Math.ceil(basket.rows.length / pageSize) - 1;
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
