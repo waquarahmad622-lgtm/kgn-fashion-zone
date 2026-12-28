@@ -1,3 +1,6 @@
+alter table public.kgn_storefront_promotions add column priced boolean not null default false;
+grant update (priced) on public.kgn_storefront_promotions to authenticated;
+
 create table public.kgn_storefront_offer_rates (
   singleton boolean primary key default true check (singleton),
   revision integer not null default 0,
@@ -54,7 +57,7 @@ begin
     end loop;
   end if;
   update public.kgn_storefront_promotions
-  set visible = p_visible, product_ids = p_product_ids, revision = revision + 1
+  set visible = p_visible, priced = p_visible, product_ids = p_product_ids, revision = revision + 1
   where section = 'offers' and revision = p_revision;
   if not found then return; end if;
   update public.kgn_storefront_offer_rates set rates = p_rates, revision = p_revision + 1 where singleton;
@@ -76,7 +79,7 @@ begin
   select r.rates->>p_id::text into rate_text
   from public.kgn_storefront_offer_rates r
   cross join public.kgn_storefront_promotions s
-  where r.singleton and s.section = 'offers' and s.visible and r.revision = s.revision and p_id = any(s.product_ids);
+  where r.singleton and s.section = 'offers' and s.visible and s.priced and r.revision = s.revision and p_id = any(s.product_ids);
   if rate_text ~ '^[1-9][0-9]{0,9}$' and rate_text::numeric < p_regular * 100 then
     unit_rate := rate_text::numeric / 100;
   end if;
