@@ -40,7 +40,16 @@ function orderActions(order) {
     (next === 'confirmed' || (!needsPayment && !order.whatsapp_delivery_pending));
   const canCancel = order.payment_status !== 'paid' && !order.payment_link_id &&
     order.payment_link_state === 'none' && ['requested','confirmed','packed'].includes(order.status);
-  if (!canAdvance && !canCancel) return '';
+  if (!canAdvance && !canCancel) {
+    if (['delivered', 'cancelled', 'expired'].includes(order.status)) {
+      return '<p class="foot">यह ऑर्डर बंद है। इसका रिकॉर्ड नीचे देख सकते हैं।</p>';
+    }
+    if (order.whatsapp_delivery_pending) {
+      return '<p class="hint">डिलीवरी पता और मोबाइल नंबर बाकी हैं। ग्राहक WhatsApp पर «डिलीवरी पता» भेजकर विवरण भरे। फिर Refresh दबाएँ।</p>';
+    }
+    if (needsPayment) return '<p class="hint">ऑनलाइन भुगतान की पुष्टि के बाद अगला स्टेटस उपलब्ध होगा।</p>';
+    return '<p class="foot">इस ऑर्डर की मौजूदा स्थिति में कोई स्टेटस बदलाव उपलब्ध नहीं है।</p>';
+  }
   return `<form data-order="${esc(order.id)}">
     <label>Next status<select name="status">${canAdvance ? `<option value="${next}">${next}</option>` : ''}${canCancel ? '<option value="cancelled">cancelled</option>' : ''}</select></label>
     <label>${order.delivery_payment==='courier_collect'?'ऑनलाइन delivery charge ₹ (courier को अलग भुगतान)':'Delivery charge ₹ (confirm होने पर lock होगा)'}
@@ -70,16 +79,17 @@ function renderOrders(host, entries, matchedId) {
     const manualPayment = order.checkout_mode !== 'direct' && order.status === 'confirmed' &&
       onlinePaymentPending(order) && !gatewayPending;
 
-    card.innerHTML = `<summary>${esc(order.buyer_name)} · ₹${total} · ${esc(orderSummaryStatus(order))}</summary>
+    card.innerHTML = `<summary>${order.order_number == null ? '': '#' + esc(order.order_number) + ' · '}${esc(order.buyer_name)} · ₹${total} · ${esc(orderSummaryStatus(order))}<br><small>मैनेज करें</small></summary>
       <p>Order: ${esc(order.order_number ?? order.id)}<br>${esc(new Date(order.created_at).toLocaleString())}</p>
       <p>Payment: <strong>${esc(order.payment_method)} · ${esc(order.payment_status)}</strong><br>
       Items subtotal: ₹${order.subtotal_paise/100} · Delivery charge: ${shipping}</p>
       ${phoneMatch ? '<p class="foot">पुराना ऑर्डर · इसी मोबाइल नंबर से मिला</p>' : ''}
+      <h3>ऑर्डर मैनेज करें</h3>
+      ${orderActions(order)}
       ${deliveryDetails(order)}
       <p>${items}</p>
       ${closed ? `<p class="foot">${order.closed_at?'बंद होने की तारीख: '+esc(new Date(order.closed_at).toLocaleDateString()):'बंद order'} · सफाई: एक साल बाद।</p>
         <label><input type="checkbox" data-retention-hold ${order.retention_hold?'checked':''}> Refund / dispute बाकी है — इस order की सफाई रोकें</label>` : ''}
-      ${orderActions(order)}
       ${manualPayment ? `<button type="button" class="primary full" data-payment="${esc(order.id)}">${order.payment_link_state==='ready'?'Payment link ready · Refresh':'Create secure payment link'}</button>` : ''}
       ${gatewayPending ? '<p class="hint">Gateway reconciliation required: पहले merchant dashboard में इसी order का link जाँचें। Duplicate link बनाने का प्रयास न करें।</p>' : ''}`;
     host.append(card);
