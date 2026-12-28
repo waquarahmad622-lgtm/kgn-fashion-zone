@@ -149,7 +149,11 @@ async function continuePayment(data, viaWhatsApp = false) {
   location.assign(url);
 }
 async function place(e){e.preventDefault();if(placing)return;if(window.KGNRetailer&&!window.KGNRetailer.allowed()){window.KGNRetailer.open();return;}if(!cfg?.orders_enabled||!sb){toast(t().unavailable);return}const form=$('kgnOrderForm');if(!form.reportValidity())return;if(cfg?.phone_verification_required&&!window.KGNPhone?.getToken()){statusText($('kgnOrderMessage'),window.KGNPhone?.needed()||'Verify your mobile OTP before payment.',true);return}
- const lines=window.KGNBundle?.getLines()||[];if(!window.KGNBundle?.ready()||!lines.length){toast(t().empty);return}
+ const lines=(window.KGNBundle?.getLines()||[]).map(line=>{
+  const product=products.find(item=>item.id===line.id);
+  const rate=window.KGNBundle.priceFor(product,line.size);
+  return {...line,expected_unit_paise:rate===null?null:Math.round(rate*100)};
+ });if(!window.KGNBundle?.ready()||!lines.length){toast(t().empty);return}
  const buyer={name:form.elements.name.value.trim(),phone:form.elements.phone.value.trim(),address:form.elements.address.value.trim(),city:form.elements.city.value.trim(),pincode:form.elements.pincode.value.trim()};const method=form.elements.payment.value,direct=isDirect();
  const wantsWhatsAppReceipt=direct && cfg.retailer_access_required && form.elements.whatsappReceipt.checked;
  const fingerprint=JSON.stringify({buyer,lines,method});
