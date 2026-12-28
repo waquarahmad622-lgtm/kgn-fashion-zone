@@ -8,7 +8,8 @@
 <script src="./cloud-config.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
 <script src="./hsn-presets.js?v=2" defer></script>
-<script src="./admin.js?v=46" defer></script>
+<script src="./garment-categories.js?v=1" defer></script>
+<script src="./admin.js?v=47" defer></script>
 <script src="./admin-bundles.js?v=36" defer></script>
 <script src="./size-stock-ui.js?v=5" defer></script>
 <script src="./admin-inventory-v25.js?v=30" defer></script>
@@ -38,7 +39,7 @@
  <div id="kgnAdminOrders" hidden></div>
  <div id="kgnAdminCatalogue">
  <div class="stats"><div><small>कुल प्रोडक्ट</small><strong id="totalCount">0</strong></div><div><small>Published</small><strong id="liveCount">0</strong></div><div><small>Drafts</small><strong id="draftCount">0</strong></div></div>
- <div class="panel"><div class="bar"><h2>Product Listing</h2><button id="newBtn" class="primary">＋ नया प्रोडक्ट</button></div><div id="productList" class="items"></div></div>
+ <div class="panel"><div class="bar"><h2>Product Listing</h2><button id="newBtn" class="primary">＋ नया प्रोडक्ट</button></div><label>लिस्टिंग की कैटेगरी<select id="productCategoryFilter"></select></label><div id="productList" class="items"></div></div>
  <section class="panel" id="inventoryPanel" aria-label="Secure stock ledger">
   <div class="bar"><div><h2>📦 Secure Cloud Inventory</h2><p>Stock changes are saved with timestamp and owner audit history.</p></div><button id="reloadInventory" class="ghost" type="button">↻ Refresh</button></div>
   <div class="inventory-kpis"><div><small>Counted SKUs</small><strong id="inventoryTotal">0</strong></div><div><small>Out of stock</small><strong id="inventoryZero">0</strong></div><div><small>Not counted</small><strong id="inventoryUnknown">0</strong></div></div>
@@ -61,6 +62,7 @@
   <div class="grid3"><label>नाम — हिन्दी<input id="name_hi" maxlength="100" required></label><label>Name — English<input id="name_en" maxlength="100" required></label><label>نام — اردو<input id="name_ur" maxlength="100" required dir="rtl"></label></div>
   <div class="grid3"><label>विवरण — हिन्दी<textarea id="desc_hi" maxlength="300" rows="3"></textarea></label><label>Description — English<textarea id="desc_en" maxlength="300" rows="3"></textarea></label><label>تفصیل — اردو<textarea id="desc_ur" maxlength="300" rows="3" dir="rtl"></textarea></label></div>
   <div class="grid2"><label>SKU<input id="sku" maxlength="40" placeholder="KGN-001"></label><label>कैटेगरी<select id="category"><option value="ladies">Ladies</option><option value="gents">Gents</option><option value="kids">Kids</option></select></label></div>
+  <label>कपड़े की कैटेगरी<select id="garmentCategory"></select></label>
   <div id="hsnField" hidden>
    <label id="hsnModeField" hidden>HSN कैसे दर्ज करें?<select id="hsnMode" disabled><option value="single">पूरे product का एक HSN</option><option value="parts">Set / Size-wise HSN</option></select></label>
    <div id="hsnSingleFields"><label>आसान category चुनें — Kids Wear<select id="hsnPreset" aria-describedby="hsnHelp hsnPresetHelp" disabled><option value="">नाम से चुनें या नीचे Custom HSN भरें</option></select></label><label>HSN / Custom code — 4, 6 या 8 अंक<input id="hsn" inputmode="numeric" maxlength="8" pattern="[0-9]{4}([0-9]{2}){0,2}" list="hsnOptions" aria-describedby="hsnHelp hsnPresetHelp" placeholder="अपना 4/6/8-अंकीय HSN लिखें" disabled></label><p id="hsnPresetHelp" class="hint" aria-live="polite"></p></div>
