@@ -1,3 +1,4 @@
+import { signOrderAddress } from '../_shared/order-address-token.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 
 const origin = Deno.env.get('KGN_SITE_ORIGIN') || 'https://waquarahmad622-lgtm.github.io';
@@ -62,7 +63,8 @@ Deno.serve(async req => {
   const key = Deno.env.get('RAZORPAY_KEY_ID'), secret = Deno.env.get('RAZORPAY_KEY_SECRET');
   if (!key || !secret) return json({ error: 'Online payment is not available. Contact the store.' }, 503);
   const authorization = 'Basic ' + btoa(key + ':' + secret);
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false } });
   let id = body.id;
   try {
     const { data: accessConfig, error: configError } = await db.from('kgn_commerce_settings').select('retailer_access_required').eq('id', 1).single();
@@ -100,6 +102,14 @@ Deno.serve(async req => {
       if (error) return json({ error: error.message }, 409);
       id = data.id;
     }
+    const isWhatsApp = req.headers.get('x-kgn-checkout-source') === 'whatsapp' &&
+      req.headers.get('authorization') === 'Bearer ' + serviceKey;
+    let needsDeliveryForm = false;
+    if (isWhatsApp) {
+      const { data, error } = await db.from('kgn_orders').select('whatsapp_delivery_pending').eq('id', id).maybeSingle();
+      if (error) return json({ id, error: 'Could not verify the order address state' }, 503);
+      needsDeliveryForm = data?.whatsapp_delivery_pending === true;
+    }
     // The random 256-bit order key authenticates access to this one checkout.
     // Neither an order UUID alone nor the public Supabase key grants access.
     const { data: claim, error } = await db.rpc('kgn_claim_checkout_payment', { p_id: id, p_token: body.token });
@@ -107,6 +117,13 @@ Deno.serve(async req => {
     if (claim.paid) return json({ id, paid: true });
     if (claim.existing) return json({ id, url: paymentURL(claim.url), amount: claim.amount });
     try {
+      let callbackUrl = origin + '/kgn-fashion-zone/index.html?checkout_return=' + id;
+      if (needsDeliveryForm) {
+        const formSigningKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(serviceKey),
+          { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        const token = await signOrderAddress(formSigningKey, id, Number(claim.expire_by) * 1000 + 30 * 60 * 1000);
+        callbackUrl = origin + '/kgn-fashion-zone/whatsapp-delivery.html?delivery_token=' + encodeURIComponent(token);
+      }
       const result = await fetch('https://api.razorpay.com/v1/payment_links/', {
         method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
         redirect: 'error', signal: AbortSignal.timeout(20000),
@@ -114,7 +131,7 @@ Deno.serve(async req => {
           amount: claim.amount, currency: 'INR', accept_partial: false, reference_id: id,
           description: 'K.G.N. Fashion Zone order ' + id + ' — delivery charge payable separately to courier',
           expire_by: claim.expire_by, notify: { sms: false, email: false }, reminder_enable: false,
-          callback_url: origin + '/kgn-fashion-zone/index.html?checkout_return=' + id, callback_method: 'get',
+          callback_url: callbackUrl, callback_method: 'get',
           notes: { kgn_order_id: id, delivery_payment: 'courier_collect' },
         }),
       });
