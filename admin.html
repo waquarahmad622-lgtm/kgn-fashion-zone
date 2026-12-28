@@ -14,6 +14,7 @@
 <script src="./size-stock-ui.js?v=5" defer></script>
 <script src="./admin-inventory-v25.js?v=30" defer></script>
 <script src="./admin-orders.js?v=49" defer></script>
+<script src="./admin-promotions.js?v=1" defer></script>
 <script src="./admin-bill-issue.js?v=3" defer></script>
 <script src="./cityreach-brand-v26.js?v=28" defer></script>
 <link rel="stylesheet" href="./retailer-access.css?v=46"><script src="./admin-retailers.js?v=48" defer></script>
@@ -34,9 +35,38 @@
   <button type="button" class="primary" aria-pressed="true" aria-controls="kgnAdminCatalogue">कैटलॉग और स्टॉक</button>
   <button type="button" class="ghost" aria-pressed="false" aria-controls="kgnAdminRetailers">दुकानदार रजिस्ट्रेशन और मंज़ूरी</button>
   <button type="button" class="ghost" aria-pressed="false" aria-controls="kgnAdminOrders">ग्राहक के ऑर्डर</button>
+  <button type="button" class="ghost" aria-pressed="false" aria-controls="kgnAdminPromotions">ऑफ़र और सूचना</button>
  </nav>
  <div id="kgnAdminRetailers" hidden></div>
  <div id="kgnAdminOrders" hidden></div>
+ <div id="kgnAdminPromotions" hidden>
+  <section class="panel" aria-labelledby="kgnPromotionsHeading">
+   <div class="bar"><h2 id="kgnPromotionsHeading">ऑफ़र और सूचना</h2><button class="ghost" id="kgnReloadPromotions" type="button">फिर से लोड करें</button></div>
+   <p role="status" id="kgnPromotionLoadState"></p>
+   <form id="kgnOfferForm">
+    <fieldset disabled>
+     <legend>स्पेशल ऑफ़र</legend>
+     <p class="foot">प्रकाशित कैटलॉग से प्रोडक्ट चुनें। रेट, साइज़ और स्टॉक कैटलॉग और स्टॉक से ही बदलें।</p>
+     <label>ऑफ़र का प्रोडक्ट<select name="product"></select></label>
+     <button class="ghost" id="kgnAddOffer" type="button" disabled>ऑफ़र में जोड़ें</button>
+     <ul id="kgnOfferList"></ul>
+     <label class="toggle"><input name="visible" type="checkbox"> ग्राहक ऐप में स्पेशल ऑफ़र दिखाएँ</label>
+     <button class="primary" type="submit">ऑफ़र सेव करें</button>
+    </fieldset>
+    <p role="status"></p>
+   </form>
+   <form id="kgnNoticeForm">
+    <fieldset disabled>
+     <legend>ज़रूरी सूचना</legend>
+     <label>शीर्षक<input name="noticeTitle" maxlength="120" placeholder="जैसे बाज़ार का समय"></label>
+     <label>सूचना<textarea name="noticeBody" maxlength="1000" rows="4"></textarea></label>
+     <label class="toggle"><input name="visible" type="checkbox"> ग्राहक ऐप में सूचना दिखाएँ</label>
+     <button class="primary" type="submit">सूचना सेव करें</button>
+    </fieldset>
+    <p role="status"></p>
+   </form>
+  </section>
+ </div>
  <div id="kgnAdminCatalogue">
  <div class="stats"><div><small>कुल प्रोडक्ट</small><strong id="totalCount">0</strong></div><div><small>Published</small><strong id="liveCount">0</strong></div><div><small>Drafts</small><strong id="draftCount">0</strong></div></div>
  <div class="panel"><div class="bar"><h2>Product Listing</h2><button id="newBtn" class="primary">＋ नया प्रोडक्ट</button></div><label>लिस्टिंग की कैटेगरी<select id="productCategoryFilter"></select></label><div id="productList" class="items"></div></div>
