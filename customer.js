@@ -1,3 +1,4 @@
+const garmentCategoryDefinitions = typeof KGN_GARMENT_CATEGORIES === 'undefined' ? [] : KGN_GARMENT_CATEGORIES;
 'use strict';
 // Read-only customer client. Server-side RLS is the actual access boundary.
 const $=id=>document.getElementById(id);
@@ -12,7 +13,7 @@ const safeText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','
 const money=n=>'₹'+Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 const displayName=p=>p.name?.[lang]||p.name?.hi||p.name?.en||'';
 const displayDesc=p=>p.desc?.[lang]||p.desc?.hi||p.desc?.en||'';
-const categoryLabel=c=>KGN_GARMENT_CATEGORIES.find(item=>item.id===c)?.[lang]||tr(c);
+const categoryLabel=c=>garmentCategoryDefinitions.find(item=>item.id===c)?.[lang]||tr(c);
 let lang='hi',cat='all',page='home',products=[],cart={},settings={festiveEnabled:true},sb=null,cloudConfigured=false;
 let toastTimer;
 function storeGet(k){try{return localStorage.getItem(k)}catch{return null}}
@@ -46,7 +47,7 @@ function renderFilters() {
   for (const group of groups.slice(1)) {
     const section = document.createElement('optgroup');
     section.label = tr(group);
-    for (const item of KGN_GARMENT_CATEGORIES.filter(item=>item.group===group)) {
+    for (const item of garmentCategoryDefinitions.filter(item=>item.group===group)) {
       section.append(new Option(item[lang] || item.en, item.id));
     }
     picker.append(section);
@@ -79,10 +80,12 @@ function sendWhatsAppEnquiry() {
 }
 function initEvents(){document.addEventListener('click',e=>{const go=e.target.closest('[data-page]');if(go){setPage(go.dataset.page);return}const l=e.target.closest('[data-lang]');if(l){applyLang(l.dataset.lang);return}const filter=e.target.closest('[data-filter]');if(filter){cat=filter.dataset.filter;renderFilters();renderCatalog();return}const c=e.target.closest('[data-category]');if(c){cat=c.dataset.category;setPage('catalog');renderFilters();return}const add=e.target.closest('[data-add]');if(add){if(window.KGNRetailer&&!window.KGNRetailer.allowed()){window.KGNRetailer.open();return;}const id=add.dataset.add;cart[id]=Math.min(999,(cart[id]||0)+1);storeSet('kgn_v11_cart',JSON.stringify(cart));renderAll();toast(tr('added'));return}const qty=e.target.closest('[data-qty]');if(qty){const id=qty.dataset.qty;cart[id]=(cart[id]||0)+Number(qty.dataset.d);if(cart[id]<=0)delete cart[id];storeSet('kgn_v11_cart',JSON.stringify(cart));renderAll();return}const slide=e.target.closest('[data-slide]');if(slide)moveSlide(Number(slide.dataset.slide))});$('searchInput').addEventListener('input',()=>{if(page!=='catalog')setPage('catalog');renderCatalog()});$('clearSearch').onclick=()=>{$('searchInput').value='';renderCatalog()};$('sendEnquiry').onclick=sendWhatsAppEnquiry;$('copyEnquiry').onclick=()=>copyText(makeMessage())}
 async function refreshCloud(){if(!cloudConfigured)return;setStatus('Cloud catalog से जानकारी लोड हो रही है…');try{const {data,error}=window.KGNRetailer?{data:await window.KGNRetailer.catalog(),error:null}:await sb.from('products').select('*').eq('published',true).order('updated_at',{ascending:false}).limit(250);if(error)throw error;const cfg=await sb.from('store_settings').select('festive_enabled').eq('id',1).maybeSingle();if(cfg.error)throw cfg.error;const rows=data||[];const garmentCategories=new Map();
-for(let start=0;start<rows.length;start+=250){
- const {data: labels}=await sb.rpc('kgn_catalog_garment_categories',{p_ids:rows.slice(start,start+250).map(row=>row.id)});
- for(const row of labels||[]) garmentCategories.set(row.id,row.garment_category);
-}
+try {
+ for(let start=0;start<rows.length && typeof sb.rpc==='function';start+=250){
+  const {data: labels}=await sb.rpc('kgn_catalog_garment_categories',{p_ids:rows.slice(start,start+250).map(row=>row.id)});
+  for(const row of labels||[]) garmentCategories.set(row.id,row.garment_category);
+ }
+} catch { /* The existing broad catalogue remains usable during a metadata outage. */ }
 products=rows.map(row=>mapRow({...row,garment_category:garmentCategories.get(row.id)??row.garment_category}));settings.festiveEnabled=cfg.data?.festive_enabled!==false;cart=Object.fromEntries(Object.entries(cart).filter(([id,n])=>products.some(p=>p.id===id)&&Number.isInteger(n)&&n>0&&n<=999));storeSet('kgn_v11_cart',JSON.stringify(cart));renderAll();setStatus('✓ Cloud catalog synced · '+products.length+' products','ok')}catch(err){console.error('KGN cloud read:',err);products=[];renderAll();setStatus('Cloud connection failed. Check config and internet; no stale product claims shown.','error')}}
 function openLinkedProduct() {
  const productId = new URL(window.location.href).searchParams.get('product');
