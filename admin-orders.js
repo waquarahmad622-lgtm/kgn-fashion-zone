@@ -4,7 +4,7 @@ const historyPageSize=20,summaryPageSize=200;
 let rows=[],groups=[],working=false,activeKey='',activePage=0,historyRequest=0,groupRequest=0;
 let orderSettingsAvailable=false,settingsDirty=false;
 window.KGNAdminOrdersEditing=()=>working||settingsDirty||Boolean(ui.querySelector('form[data-order][data-sync-dirty]'));
-const ui=document.createElement('section');ui.id='kgnOrdersPanel';ui.className='panel';ui.innerHTML='<div class="bar"><h2>Orders · Payment · Tracking</h2><button type="button" class="ghost" id="kgnReloadOrders">Refresh</button></div><p id="kgnOrderAdminMessage" role="status"></p><button type="button" class="ghost" id="kgnCheckPaymentSetup">Razorpay setup जाँचें</button><p id="kgnPaymentSetupMessage" role="status" aria-live="polite" class="foot">Keys और payment mode जाँचें। इससे कोई payment या order नहीं बनता।</p><details><summary>Order settings</summary><p>Online payment के लिए merchant account और webhook setup पहले पूरा करें। COD केवल तभी चालू करें जब आपकी delivery service इसे स्वीकार करती हो।</p><label><input id="kgnOrdersEnabled" type="checkbox"> Customer checkout चालू करें</label><label><input id="kgnOnlineEnabled" type="checkbox"> Online payment (verified merchant account)</label><label><input id="kgnCodEnabled" type="checkbox"> Cash on delivery</label><label><input id="kgnRetentionEnabled" type="checkbox"> Delivered / cancelled orders को एक साल बाद अपने-आप हटाएँ</label><p>Delivery के दिन से एक साल बाद अगली daily सफाई में order और उसकी timeline हटेंगे। Cancelled order के लिए cancellation की तारीख लागू होगी। Open orders और refund/dispute के लिए रोके गए orders नहीं हटेंगे। सीमित payment reference व inventory हिसाब अलग बने रहेंगे।</p><p>Checkout में customer name, phone और address private database में सेव होते हैं। <a href="./order-privacy.html" target="_blank" rel="noopener">Order privacy notice पढ़ें</a>। इसे स्वीकार करके ही orders चालू करें।</p><button type="button" id="kgnSaveOrderSettings" class="primary">Save order settings</button></details><label for="kgnOrderSearch">ग्राहक या ऑर्डर खोजें</label><input id="kgnOrderSearch" type="search" autocomplete="off" placeholder="नाम, मोबाइल या ऑर्डर नंबर" maxlength="100"><p id="kgnOrderSearchResult" class="foot" role="status"></p><div id="kgnOrdersList"></div>';
+const ui=document.createElement('section');ui.id='kgnOrdersPanel';ui.className='panel';ui.innerHTML='<div class="bar"><h2>ग्राहक के ऑर्डर</h2><button type="button" class="ghost" id="kgnReloadOrders">Refresh</button></div><p id="kgnOrderAdminMessage" role="status"></p><button type="button" class="ghost" id="kgnEnableOrderAlerts">मोबाइल ऑर्डर अलर्ट चालू करें</button><p id="kgnOrderAlertsMessage" class="foot" role="status">इस डिवाइस पर एडमिन पेज खुला रहने पर नए ऑर्डर का अलर्ट मिलेगा।</p><details><summary>भुगतान और ऑर्डर सेटिंग</summary><button type="button" class="ghost" id="kgnCheckPaymentSetup">Razorpay setup जाँचें</button><p id="kgnPaymentSetupMessage" role="status" aria-live="polite" class="foot">Keys और payment mode जाँचें। इससे कोई payment या order नहीं बनता।</p><p>Online payment के लिए merchant account और webhook setup पहले पूरा करें। COD केवल तभी चालू करें जब आपकी delivery service इसे स्वीकार करती हो।</p><label><input id="kgnOrdersEnabled" type="checkbox"> Customer checkout चालू करें</label><label><input id="kgnOnlineEnabled" type="checkbox"> Online payment (verified merchant account)</label><label><input id="kgnCodEnabled" type="checkbox"> Cash on delivery</label><label><input id="kgnRetentionEnabled" type="checkbox"> Delivered / cancelled orders को एक साल बाद अपने-आप हटाएँ</label><p>Delivery के दिन से एक साल बाद अगली daily सफाई में order और उसकी timeline हटेंगे। Cancelled order के लिए cancellation की तारीख लागू होगी। Open orders और refund/dispute के लिए रोके गए orders नहीं हटेंगे। सीमित payment reference व inventory हिसाब अलग बने रहेंगे।</p><p>Checkout में customer name, phone और address private database में सेव होते हैं। <a href="./order-privacy.html" target="_blank" rel="noopener">Order privacy notice पढ़ें</a>। इसे स्वीकार करके ही orders चालू करें।</p><button type="button" id="kgnSaveOrderSettings" class="primary">Save order settings</button></details><label for="kgnOrderSearch">ग्राहक या ऑर्डर खोजें</label><input id="kgnOrderSearch" type="search" autocomplete="off" placeholder="नाम, मोबाइल या ऑर्डर नंबर" maxlength="100"><p id="kgnOrderSearchResult" class="foot" role="status"></p><div id="kgnOrdersList"></div>';
 function note(s,error=false){$('kgnOrderAdminMessage').textContent=s;$('kgnOrderAdminMessage').className=error?'status error':'foot'}
 function onlinePaymentPending(order) {
   return order.payment_method === 'online' && order.payment_status !== 'paid';
@@ -334,6 +334,64 @@ async function load(options = {}) {
   }
 }
 
+let orderAlertsRegistration;
+let orderAlertsChecking = false;
+let orderAlertsOwner;
+let latestOrderNumber;
+const orderAlertsInterval = 30000;
+
+async function checkNewOrderAlert() {
+  if (!orderAlertsRegistration || !sessionUser || orderAlertsChecking) return;
+  const owner = sessionUser.id;
+  if (owner !== orderAlertsOwner) {
+    orderAlertsOwner = owner;
+    latestOrderNumber = undefined;
+  }
+  orderAlertsChecking = true;
+  try {
+    const { data, error } = await db.from('kgn_orders').select('order_number')
+      .not('order_number', 'is', null).order('order_number', { ascending: false }).limit(1);
+    if (error || sessionUser?.id !== owner || Notification.permission !== 'granted') return;
+    const number = Number(data[0]?.order_number ?? 0);
+    if (!Number.isSafeInteger(number) || number < 0) return;
+    const priorNumber = latestOrderNumber;
+    latestOrderNumber = Math.max(priorNumber ?? 0, number);
+    if (priorNumber === undefined || number <= priorNumber) return;
+    await orderAlertsRegistration.showNotification('K.G.N. FASHION ZONE', {
+      body: 'नया ग्राहक ऑर्डर आया है।',
+      tag: 'kgn-admin-order-' + number,
+      data: { kgnAdminOrders: true },
+    });
+  } catch {
+    $('kgnOrderAlertsMessage').textContent = 'ऑर्डर अलर्ट की जाँच रुकी है। कनेक्शन और नोटिफ़िकेशन अनुमति जाँचें।';
+  } finally {
+    orderAlertsChecking = false;
+  }
+}
+
+async function enableOrderAlerts(restore = false) {
+  const message = $('kgnOrderAlertsMessage');
+  if (!sessionUser || !('Notification' in window) || !navigator.serviceWorker) {
+    message.textContent = 'इस ब्राउज़र में मोबाइल नोटिफ़िकेशन उपलब्ध नहीं हैं।';
+    return;
+  }
+  try {
+    const permission = restore ? Notification.permission : await Notification.requestPermission();
+    if (permission !== 'granted') {
+      message.textContent = 'फ़ोन की ब्राउज़र सेटिंग से नोटिफ़िकेशन की अनुमति दें।';
+      return;
+    }
+    localStorage.setItem('kgn-order-alerts-' + sessionUser.id, 'on');
+    await navigator.serviceWorker.register('./sw.js');
+    orderAlertsRegistration = await navigator.serviceWorker.ready;
+    await checkNewOrderAlert();
+    $('kgnEnableOrderAlerts').hidden = true;
+    message.textContent = 'मोबाइल अलर्ट चालू हैं। नए ऑर्डर के लिए यह एडमिन पेज खुला रखें।';
+  } catch {
+    message.textContent = 'मोबाइल ऑर्डर अलर्ट चालू नहीं हो सके। दोबारा कोशिश करें।';
+  }
+}
+
 function installNavigation() {
   const nav = $('kgnAdminSections');
   if (!nav) return;
@@ -352,7 +410,13 @@ function installNavigation() {
     select(button);
     if (openOrders) load();
   };
+  if (location.hash === '#orders') select(buttons.find(button => button.getAttribute('aria-controls') === 'kgnAdminOrders'));
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#orders') buttons.find(button => button.getAttribute('aria-controls') === 'kgnAdminOrders').click();
+  });
   $('logoutBtn').addEventListener('click', () => {
+    orderAlertsOwner = undefined;
+    latestOrderNumber = undefined;
     groupRequest++;
     closeHistory();
     groups = [];
@@ -388,6 +452,6 @@ async function checkPaymentSetup(){
   show(mode+' · Razorpay keys स्वीकार हुईं। Webhook secret सेव है। Razorpay से payment confirmation का पूरा test अभी बाकी है।'+(data.mode==='test'?' अभी केवल test payments हैं।':' Live keys लगी हैं; इस जाँच से कोई भुगतान नहीं हुआ।'));
  }catch{show('Network या login की समस्या से जाँच पूरी नहीं हुई। दोबारा कोशिश करें।',true)}finally{working=false;button.disabled=false}
 }
-function install(){const host=$('kgnAdminOrders');if(host)host.append(ui);else $('inventoryPanel').before(ui);installNavigation();$('kgnOrderSearch').oninput=()=>{activeKey='';renderCustomers()};$('kgnReloadOrders').onclick=load;$('kgnCheckPaymentSetup').onclick=checkPaymentSetup;for(const event of ['input','change'])ui.addEventListener(event,e=>{const form=e.target.closest('form[data-order]');if(form)form.dataset.syncDirty='true';if(['kgnOrdersEnabled','kgnOnlineEnabled','kgnCodEnabled','kgnRetentionEnabled'].includes(e.target.id))settingsDirty=true});ui.addEventListener('submit',update);$('kgnSaveOrderSettings').onclick=async()=>{if(working)return;if($('kgnOrdersEnabled').checked&&!$('kgnOnlineEnabled').checked&&!$('kgnCodEnabled').checked){note('कम से कम एक supported payment method चुनें।',true);return}busyOrder(true);try{const {error}=await db.from('kgn_commerce_settings').update({orders_enabled:$('kgnOrdersEnabled').checked,online_enabled:$('kgnOnlineEnabled').checked,cod_enabled:$('kgnCodEnabled').checked,order_retention_enabled:$('kgnRetentionEnabled').checked}).eq('id',1);if(error)throw error;settingsDirty=false;note('✓ Order settings saved.')}catch(err){note(err.message,true)}finally{busyOrder(false)}};ui.addEventListener('click',async e=>{const btn=e.target.closest('[data-payment]');if(!btn||working)return;busyOrder(true);try{const {data,error}=await db.functions.invoke('kgn-payment',{body:{id:btn.dataset.payment}});if(error||data?.error)throw Error(data?.error||'Payment gateway setup or request failed. Check merchant setup.');await load();note('✓ Payment link customer tracking में उपलब्ध है।')}catch(err){note(err.message,true)}finally{busyOrder(false)}});const old=window.loadAdmin;window.loadAdmin=async function(...args){const result=await old(...args);if(result!==false&&!host?.hidden)await load(...args);return result};}
+function install(){const host=$('kgnAdminOrders');if(host)host.append(ui);else $('inventoryPanel').before(ui);installNavigation();$('kgnEnableOrderAlerts').onclick=enableOrderAlerts;setInterval(checkNewOrderAlert,orderAlertsInterval);$('kgnOrderSearch').oninput=()=>{activeKey='';renderCustomers()};$('kgnReloadOrders').onclick=load;$('kgnCheckPaymentSetup').onclick=checkPaymentSetup;for(const event of ['input','change'])ui.addEventListener(event,e=>{const form=e.target.closest('form[data-order]');if(form)form.dataset.syncDirty='true';if(['kgnOrdersEnabled','kgnOnlineEnabled','kgnCodEnabled','kgnRetentionEnabled'].includes(e.target.id))settingsDirty=true});ui.addEventListener('submit',update);$('kgnSaveOrderSettings').onclick=async()=>{if(working)return;if($('kgnOrdersEnabled').checked&&!$('kgnOnlineEnabled').checked&&!$('kgnCodEnabled').checked){note('कम से कम एक supported payment method चुनें।',true);return}busyOrder(true);try{const {error}=await db.from('kgn_commerce_settings').update({orders_enabled:$('kgnOrdersEnabled').checked,online_enabled:$('kgnOnlineEnabled').checked,cod_enabled:$('kgnCodEnabled').checked,order_retention_enabled:$('kgnRetentionEnabled').checked}).eq('id',1);if(error)throw error;settingsDirty=false;note('✓ Order settings saved.')}catch(err){note(err.message,true)}finally{busyOrder(false)}};ui.addEventListener('click',async e=>{const btn=e.target.closest('[data-payment]');if(!btn||working)return;busyOrder(true);try{const {data,error}=await db.functions.invoke('kgn-payment',{body:{id:btn.dataset.payment}});if(error||data?.error)throw Error(data?.error||'Payment gateway setup or request failed. Check merchant setup.');await load();note('✓ Payment link customer tracking में उपलब्ध है।')}catch(err){note(err.message,true)}finally{busyOrder(false)}});const old=window.loadAdmin;window.loadAdmin=async function(...args){const result=await old(...args);if(result!==false&&sessionUser&&!orderAlertsRegistration&&window.Notification?.permission==='granted'&&localStorage.getItem('kgn-order-alerts-'+sessionUser.id)==='on')void enableOrderAlerts(true);if(result!==false&&!host?.hidden)await load(...args);return result};}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
