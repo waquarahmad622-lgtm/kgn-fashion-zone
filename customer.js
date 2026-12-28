@@ -103,7 +103,7 @@ async function refreshStorefrontPromotions() {
   let prices;
   try {
     const [sections, approvedRates] = await Promise.all([
-      sb.from('kgn_storefront_promotions').select('section,product_ids,title,body,revision').eq('visible', true),
+      sb.from('kgn_storefront_promotions').select('section,product_ids,title,body,revision,priced').eq('visible', true),
       Promise.resolve().then(() => sb.from('kgn_storefront_offer_rates')
         .select('rates,revision').eq('singleton', true).maybeSingle()).catch(() => null)
     ]);
@@ -113,7 +113,7 @@ async function refreshStorefrontPromotions() {
   if (request !== storefrontRead) return;
   const offer = visible.find(row => row.section === 'offers');
   storefrontPromotions = visible;
-  storefrontOfferIds = new Set(offer?.product_ids || []);
+  storefrontOfferIds = new Set(offer?.priced ? offer.product_ids : []);
   storefrontOfferRates = prices && offer && prices.revision === offer.revision ? prices.rates || {} : {};
   renderAll();
   window.KGNBundle?.refreshOfferDialog?.();
