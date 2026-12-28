@@ -99,6 +99,19 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
       assert.equal(cursor,i===slots.length-1?'':expectedPrefix+all[i].id);
     }
   });
+  await check('the existing purchase list sends the page photos before exposing the matching designs',async()=>{
+    const p=provider(),f=sendFixture(p,{action:'catalog_photos_with_menu'});
+    const result=await f.invoke({cursor:'page:start'});
+    const pictured=products.slice(0,4);
+    assert.equal(p.calls.length,pictured.length);
+    assert.deepEqual(result.body.data.map(row=>row.id),[
+      ...pictured.map(row=>'P'+row.id.replaceAll('-','').toUpperCase()),
+      'page:'+pictured.at(-1).id,'menu:main',
+    ]);
+    assert.ok(p.calls.every((row,i)=>row.caption.startsWith((i+1)+'. ')&&!row.caption.includes('https:')));
+    const fail=await sendFixture(provider(()=>({ok:false})),{action:'catalog_photos_with_menu'}).invoke();
+    assert.deepEqual(fail.body.data.map(row=>row.id),['menu:main']);
+  });
   await check('photos-first entry accepts four photos before offering their exact design IDs',async()=>{
     const m=provider(),card=await sendFixture(m,{action:'gallery_purchase_page'}).invoke({cursor:'page:start'});
     const ids=products.slice(0,4).map(product=>'P'+product.id.replaceAll('-','').toUpperCase());
