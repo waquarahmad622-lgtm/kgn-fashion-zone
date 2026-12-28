@@ -99,6 +99,24 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
       assert.equal(cursor,i===slots.length-1?'':expectedPrefix+all[i].id);
     }
   });
+  await check('photos-first entry accepts four photos before offering their exact design IDs',async()=>{
+    const m=provider(),card=await sendFixture(m,{action:'gallery_purchase_page'}).invoke({cursor:'page:start'});
+    const ids=products.slice(0,4).map(product=>'P'+product.id.replaceAll('-','').toUpperCase());
+    const next='page:'+products[3].id;
+    assert.equal(card.body.state,'gallery_approved');
+    assert.equal(m.calls.length,4);
+    assert.ok(m.calls.every((call,i)=>call.caption.startsWith((i+1)+'. ')&&!call.caption.includes('https:')));
+    assert.equal(card.body.selection,[...ids,next].join('|'));
+    const opts={action:'gallery_purchase_page_options',products:[...products.slice(0,4)].reverse()};
+    const result=await setup(opts).invoke({selection:card.body.selection});
+    assert.deepEqual(result.body.data.map(row=>row.id),[...ids,next,'menu:main']);
+    const guest=await setup({...opts,retailers:[]}).invoke({selection:card.body.selection});
+    assert.deepEqual(guest.body.data.map(row=>row.id),[next,'menu:main']);
+    const inconsistent=await setup(opts).invoke({selection:[ids[0],next].join('|')});
+    assert.deepEqual(inconsistent.body.data.map(row=>row.id),['menu:main']);
+    const failed=await sendFixture(provider(()=>({ok:false})),{action:'gallery_purchase_page'}).invoke();
+    assert.equal(failed.body.selection,'');
+  });
   await check('purchase gallery returns the pictured product and keeps a native next-page cursor',async()=>{
     const p=provider(),f=sendFixture(p,{action:'gallery_purchase_card'});
     const card=await f.invoke({slot:1,cursor:'page:start'});
