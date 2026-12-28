@@ -103,7 +103,7 @@
       if (tracking) link(actions, w.track, tracking, true);
       if (order.bill_available || order.receipt_available) link(actions, order.bill_available ? w.bill : w.receipt, './receipt.html?order=' + encodeURIComponent(order.id));
       const help = new URL('https://wa.me/917388111630');
-      help.searchParams.set('text', w.message + ' ' + reference);
+      help.searchParams.set('text', (order.order_number == null ? w.message : 'ORDER STATUS') + ' ' + reference);
       link(actions, w.help, help.href, true);
     }
     results.append(fragment);
