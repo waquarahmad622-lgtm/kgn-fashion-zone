@@ -3,7 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
-import { buildGalleryResponse, emptyGalleryFields } from './catalog-gallery.mjs';
+import { buildGalleryResponse, emptyGalleryFields, readCataloguePurchase } from './catalog-gallery.mjs';
 import { basketOptions, basketQuantityMenu, basketQuantitySelection, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
@@ -176,7 +176,7 @@ Deno.serve(async request => {
   const photosFirst = purchaseList || action === 'gallery_purchase_page';
   const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard || photosFirst;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, purchaseList ? { data: [menuOption] } : photosFirst ? { button_url: '', selection: '' } : sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
+    reply(state, message, purchaseList ? { data: [menuOption] } : photosFirst ? { button_url: '', selection: '' } : sendGalleryCard ? { button_url: '', whatsapp_url: '', purchase_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
       galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -266,7 +266,11 @@ Deno.serve(async request => {
           if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
             return failure('gallery_error', galleryUnavailable);
           }
-          const caption = photosFirst ? (index + 1) + '. ' + card.button_body : sendGalleryCard ? card.button_body : card.caption;
+          const photoCaption = (index + 1) + '. ' + card.button_body;
+          const buyLinks = body.purchase_links === true && card.purchase_url
+            ? '\n\nऐप से खरीदें\n' + card.button_url + '\nWhatsApp पर खरीदें\n' + card.purchase_url
+            : '';
+          const caption = photosFirst ? photoCaption.slice(0, 1024 - buyLinks.length) + buyLinks : sendGalleryCard ? card.button_body : card.caption;
           const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
@@ -302,6 +306,7 @@ Deno.serve(async request => {
           const card = gallery.fields.cards[0];
           return reply(gallery.state, gallery.message, {
             button_url: card.button_url,
+            purchase_url: card.purchase_url,
             product_key: card.id,
             next_cursor: hasMore ? 'page:' + data[0].id : '',
           });
@@ -314,6 +319,7 @@ Deno.serve(async request => {
         return reply(gallery.state, gallery.message, {
           button_url: gallery.fields.cards[0].button_url,
           whatsapp_url: approved ? whatsapp.toString() : '',
+          purchase_url: gallery.fields.cards[0].purchase_url,
           next_cursor: nextCursor,
         });
       }
@@ -364,13 +370,17 @@ Deno.serve(async request => {
     }
 
     if (action === 'catalog_card') {
-      const sku = body.sku;
-      if (!validProductKey(sku)) return reply('catalog_notice', refresh);
+      const purchase = readCataloguePurchase(body.purchase_command);
+      const purchaseAttempt = typeof body.purchase_command === 'string' && /^\s*KGNSHOP\b/i.test(body.purchase_command);
+      const sku = purchase ?? body.sku;
+      const cartChoice = purchaseAttempt ? '' : typeof body.choice === 'string' ? body.choice : '';
+      const unavailable = (message: string) => reply('catalog_notice', message, { product_key: '', cart_choice: cartChoice });
+      if ((purchaseAttempt && !purchase) || !validProductKey(sku)) return unavailable(refresh);
       const [{ data: product, error }, eligibility] = await Promise.all([
         findPublishedProduct(sku), approvedRetailers(phone),
       ]);
-      if (error || eligibility.error) return reply('catalog_notice', temporary);
-      if (!product) return reply('catalog_notice', refresh);
+      if (error || eligibility.error) return unavailable(temporary);
+      if (!product) return unavailable(refresh);
       const approved = eligibility.data.length === 1;
       const { caption, cover } = catalogueCard(product, approved);
       const canOrder = approved && listVariants(sku, product).length > 0;
@@ -380,9 +390,10 @@ Deno.serve(async request => {
         : 'थोक भाव और ऑर्डर की सुविधा के लिए अपनी दुकान का रजिस्ट्रेशन करें। मंज़ूरी के बाद रजिस्टर WhatsApp नंबर से लौटें।';
       const key = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
       const publicUrl = cover ? db.storage.from('public-catalogue').getPublicUrl(cover).data.publicUrl : '';
-      if (body.preview === true) return reply(state, caption + '\n\n' + hint, { has_photo: !!cover, sender_configured: !!key });
-      const sent = await sendCataloguePhoto(key, phone, publicUrl, caption);
-      return reply(state, sent ? hint : caption + '\n\n' + hint);
+      const fields = { product_key: canOrder ? (purchase ? listingProductKey(product.id) : sku) : '', cart_choice: cartChoice };
+      if (body.preview === true) return reply(state, caption + '\n\n' + hint, { ...fields, has_photo: !!cover, sender_configured: !!key });
+      const sent = purchase ? true : await sendCataloguePhoto(key, phone, publicUrl, caption);
+      return reply(state, sent ? hint : caption + '\n\n' + hint, fields);
     }
 
     if (action === 'catalog') {
@@ -699,4 +710,3 @@ Deno.serve(async request => {
     return failure('unavailable', temporary, 503);
   }
 });
-
