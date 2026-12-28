@@ -42,6 +42,7 @@ function setup(options={}) {
     const query={
       select(columns){call.columns=columns;return query;},
       eq(...args){call.filters.push(['eq',...args]);return query;},
+      in(...args){call.filters.push(['in',...args]);return query;},
       gt(...args){call.filters.push(['gt',...args]);return query;},
       order(column){call.order=column;return query;},
       limit(n){call.limit=n;return query;},

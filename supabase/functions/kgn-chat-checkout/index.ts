@@ -106,9 +106,10 @@ Deno.serve(async request => {
     : requestedAction === 'cart_options_with_menu' ? 'cart_options' : requestedAction;
   const purchaseGallery = action === 'gallery_purchase_card';
   const sendGalleryCard = action === 'gallery_send_card' || purchaseGallery;
-  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard;
+  const photosFirst = action === 'gallery_purchase_page';
+  const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard || photosFirst;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
+    reply(state, message, photosFirst ? { button_url: '', selection: '' } : sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
       galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -163,21 +164,21 @@ Deno.serve(async request => {
       if (error || !Array.isArray(data)) return failure('gallery_error', temporary, 503);
       const gallery = buildGalleryResponse(purchaseGallery ? data.slice(0, 1) : data, approved, (path: string) =>
         db.storage.from('public-catalogue').getPublicUrl(path).data.publicUrl);
-      if (action === 'gallery_send' || sendGalleryCard) {
+      if (action === 'gallery_send' || sendGalleryCard || photosFirst) {
         const workspaceKey = Deno.env.get('KGN_BOTBIZ_WORKSPACE_KEY');
         // Incomplete/invalid media never becomes a successful catalogue action.
         if (!workspaceKey || !gallery.fields.card_count || (!purchaseGallery && gallery.fields.missing_photo_count)) {
           return failure('gallery_error', galleryUnavailable);
         }
         const cards = sendGalleryCard ? gallery.fields.cards.slice(0, 1) : gallery.fields.cards;
-        for (const card of cards) {
+        for (const [index, card] of cards.entries()) {
           // Stop if approval is revoked while a priced batch is being sent.
           // Guest captions were built without selecting any price columns.
           const current = await approvedRetailers(phone);
           if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
             return failure('gallery_error', galleryUnavailable);
           }
-          const caption = sendGalleryCard ? card.button_body : card.caption;
+          const caption = photosFirst ? (index + 1) + '. ' + card.button_body : sendGalleryCard ? card.button_body : card.caption;
           const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
@@ -186,6 +187,11 @@ Deno.serve(async request => {
         if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
           return failure('gallery_error', galleryUnavailable);
         }
+      }
+      if (photosFirst) {
+        const selection = gallery.fields.cards.map(card => card.id);
+        if (gallery.fields.next_cursor) selection.push(gallery.fields.next_cursor);
+        return reply(gallery.state, gallery.message, { selection: selection.join('|'), button_url: gallery.fields.registration_url });
       }
       if (sendGalleryCard) {
         const hasMore = purchaseGallery ? data.length > 1 : gallery.fields.card_count > 1;
@@ -209,6 +215,33 @@ Deno.serve(async request => {
         });
       }
       return reply(gallery.state, gallery.message, gallery.fields);
+    }
+
+    if (action === 'gallery_purchase_page_options') {
+      const parts = typeof body.selection === 'string' ? body.selection.split('|') : [];
+      const next = parts.at(-1)?.startsWith('page:') ? parts.pop() : undefined;
+      const productIds = parts.map(listingProductId);
+      if (!parts.length || parts.length > 4 || productIds.some(id => !id) || new Set(parts).size !== parts.length ||
+          (next && next !== 'page:' + productIds.at(-1))) {
+        return reply('gallery_error', refresh, { data: [menuOption] });
+      }
+      const eligibility = await approvedRetailers(phone);
+      if (eligibility.error) return reply('gallery_error', temporary, { data: [menuOption] });
+      const options = [];
+      if (eligibility.data?.length === 1) {
+        const {data, error} = await db.from('products').select('id,sku,name_hi,name_en').eq('published', true).in('id', productIds);
+        if (error || !Array.isArray(data)) return reply('gallery_error', temporary, { data: [menuOption] });
+        const byId = new Map(data.map(row => [row.id, row]));
+        for (const [index, id] of productIds.entries()) {
+          const row = byId.get(id);
+          if (!row) continue;
+          const title = row.name_hi || row.name_en || row.sku || 'डिज़ाइन';
+          options.push({ id: parts[index], name: Array.from((index + 1) + '. ' + title).slice(0, 24).join(''),
+            description: Array.from([row.sku, title].filter(Boolean).join(' · ')).slice(0, 72).join('') });
+        }
+      }
+      if (next) options.push({id: next, name: 'अगली फ़ोटो देखें', description: 'अगले डिज़ाइन की फ़ोटो खोलें'});
+      return reply('gallery_options', '', { data: [...options, menuOption] });
     }
 
     if (action === 'gallery_purchase_options') {
