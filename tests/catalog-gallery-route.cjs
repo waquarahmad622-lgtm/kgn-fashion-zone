@@ -78,6 +78,7 @@ function setup(options={}) {
     Deno:{env:{get(name){return name==='SUPABASE_URL'?'https://fixture.supabase.co':name==='KGN_BOTBIZ_WORKSPACE_KEY'?(options.workspaceKey??'fixture-only-workspace-key'):'fixture-secret';}},serve(fn){handler=fn;}},
     require(name){
       if(name.startsWith('npm:@supabase/supabase-js@'))return {createClient:()=>db};
+      if(name==='../_shared/order-address-token.ts')return localModule('../_shared/order-address-token.ts');
       if(name==='./checkout.ts')return {...checkout,signingKey:()=>Promise.resolve({})};
       if(name==='./catalog-gallery.mjs')return gallery;
       if(name==='./catalog-add.ts'||name==='./cart.ts')return {};
