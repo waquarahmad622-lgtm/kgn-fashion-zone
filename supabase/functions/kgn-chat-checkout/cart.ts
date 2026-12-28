@@ -221,6 +221,13 @@ export function basketWithoutRow(basket: Basket, choice: string) {
 }
 
 export function deliveryInput(raw: unknown) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const form = raw as Record<string, unknown>;
+    const values = [form.mobile, form.address, form.city, form.pin];
+    if (form.order !== undefined && form.order !== '') values.unshift(form.order);
+    if (values.some(value => typeof value !== 'string' || value.includes('|'))) return;
+    return deliveryInput(values.join(' | '));
+  }
   if (typeof raw!=='string' || raw.length>650) return;
   const parts=raw.trim().split('|').map(p=>p.trim());
   if (parts.length!==4&&parts.length!==5) return;

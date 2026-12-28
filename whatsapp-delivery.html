@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>डिलीवरी पता · K.G.N. Fashion Zone</title>
+<link rel="stylesheet" href="./admin.css">
+<script src="./whatsapp-delivery.js" defer></script>
+</head>
+<body>
+<main class="wrap">
+<section class="panel">
+ <h1>डिलीवरी पता</h1>
+ <p>K.G.N. FASHION ZONE</p>
+ <p id="deliveryStatus" role="status" aria-live="polite"></p>
+ <form id="deliveryForm" hidden>
+  <label>डिलीवरी का मोबाइल नंबर<input name="mobile" type="tel" inputmode="tel" autocomplete="tel" required maxlength="13" pattern="(?:\+?91)?[6-9][0-9]{9}"></label>
+  <label>पूरा पता<textarea name="address" autocomplete="street-address" required minlength="10" maxlength="450" rows="3"></textarea></label>
+  <label>शहर<input name="city" autocomplete="address-level2" required minlength="2" maxlength="100"></label>
+  <label>पिन कोड<input name="pin" inputmode="numeric" autocomplete="postal-code" required pattern="[1-9][0-9]{5}" maxlength="6"></label>
+  <button class="primary" type="submit">डिलीवरी पता सेव करें</button>
+ </form>
+</section>
+</main>
+</body>
+</html>
