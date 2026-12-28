@@ -106,10 +106,11 @@ Deno.serve(async request => {
     : requestedAction === 'cart_options_with_menu' ? 'cart_options' : requestedAction;
   const purchaseGallery = action === 'gallery_purchase_card';
   const sendGalleryCard = action === 'gallery_send_card' || purchaseGallery;
-  const photosFirst = action === 'gallery_purchase_page';
+  const purchaseList = action === 'catalog_photos_with_menu';
+  const photosFirst = purchaseList || action === 'gallery_purchase_page';
   const galleryAction = action === 'catalog_gallery' || action === 'gallery_send' || sendGalleryCard || photosFirst;
   const failure = (state: string, message: string, status = 200) =>
-    reply(state, message, photosFirst ? { button_url: '', selection: '' } : sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
+    reply(state, message, purchaseList ? { data: [menuOption] } : photosFirst ? { button_url: '', selection: '' } : sendGalleryCard ? { button_url: '', whatsapp_url: '', next_cursor: '', ...(purchaseGallery ? { product_key: '' } : {}) } :
       galleryAction ? emptyGalleryFields() : {}, status);
   if (request.method !== 'POST') return failure('unavailable', temporary, 405);
   const secret = request.headers.get('x-kgn-whatsapp-key') || '';
@@ -187,6 +188,21 @@ Deno.serve(async request => {
         if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
           return failure('gallery_error', galleryUnavailable);
         }
+      }
+      if (purchaseList) {
+        const rows = gallery.fields.cards.map((card, index) => {
+          const product = data[index];
+          const title = product.name_hi || product.name_en || product.sku || 'डिज़ाइन';
+          return {
+            id: card.id,
+            name: Array.from((index + 1) + '. ' + title).slice(0, 24).join(''),
+            description: Array.from([product.sku, title].filter(Boolean).join(' · ')).slice(0, 72).join(''),
+          };
+        });
+        if (gallery.fields.next_cursor) {
+          rows.push({ id: gallery.fields.next_cursor, name: 'अगली फ़ोटो देखें', description: 'अगले डिज़ाइन की फ़ोटो खोलें' });
+        }
+        return reply('catalog', '', { data: [...rows, menuOption] });
       }
       if (photosFirst) {
         const selection = gallery.fields.cards.map(card => card.id);
