@@ -59,7 +59,40 @@ function renderFilters() {
 function renderHome(){const cats=[['ladies','./home-sample-lehenga-v31.webp'],['gents','./home-sample-coat-v31.webp'],['kids','./home-sample-kids-v31.webp']];$('homeCategories').innerHTML=cats.map(([c,img])=>`<button class="category" data-category="${c}"><img src="${img}" alt="" width="640" height="640" loading="lazy" decoding="async"><strong>${safeText(tr(c))}</strong><small>${safeText(tr('shopByCategory'))}</small></button>`).join('');renderCards($('homeNew'),products.filter(p=>p.active&&p.isNew).slice(0,4));$('homeNew').classList.add('product-grid');renderCards($('homeFeatured'),products.filter(p=>p.active&&p.isFeatured).slice(0,4));document.querySelector('.festival').hidden=!settings.festiveEnabled;}
 function renderCatalog(){const q=$('searchInput').value.trim().toLocaleLowerCase();const rows=products.filter(p=>p.active&&(cat==='all'||p.category===cat||p.garmentCategory===cat)&&(!q||[...Object.values(p.name),...Object.values(p.desc),p.sku].some(s=>String(s).toLocaleLowerCase().includes(q))));$('resultCount').textContent=rows.length+' '+tr('collection');renderCards($('catalogGrid'),rows);renderCards($('newGrid'),products.filter(p=>p.active&&p.isNew))}
 function renderCart(){const chosen=products.filter(p=>cart[p.id]>0);$('cartCount').hidden=!chosen.length;$('cartCount').textContent=chosen.length;$('selectedCount').textContent=chosen.length;$('enquiryForm').hidden=!chosen.length;$('cartItems').innerHTML=chosen.length?chosen.map(p=>`<div class="cart-item"><img src="${safeText(imgSrc(p.image))}" alt=""><div class="cn"><b>${safeText(displayName(p))}</b><small>${safeText(categoryLabel(p.garmentCategory||p.category))}</small></div><div class="qty"><button data-qty="${safeText(p.id)}" data-d="-1" aria-label="Decrease">−</button><output>${cart[p.id]}</output><button data-qty="${safeText(p.id)}" data-d="1" aria-label="Increase">+</button></div></div>`).join(''):`<div class="empty">${safeText(tr('emptyCart'))}</div>`}
-function renderAll(){renderFilters();renderHome();renderCatalog();renderCart()}
+let storefrontPromotions = [];
+let storefrontRead = 0;
+function renderStorefrontPromotions() {
+  const offerSection = $('kgnStoreOffers');
+  if (!offerSection) return;
+  const offer = storefrontPromotions.find(row => row.section === 'offers');
+  const featured = (offer?.product_ids || [])
+    .map(id => products.find(product => product.id === id && product.active && !product.isSample))
+    .filter(Boolean);
+  offerSection.hidden = !featured.length;
+  $('kgnStoreOffersTitle').textContent = { hi: 'स्पेशल ऑफ़र', en: 'Special offers', ur: 'خصوصی آفرز' }[lang];
+  const offerGrid = $('kgnStoreOfferProducts');
+  if (featured.length) renderCards(offerGrid, featured);
+  else offerGrid.replaceChildren();
+
+  const notice = storefrontPromotions.find(row => row.section === 'notice');
+  $('kgnStoreNotice').hidden = !notice;
+  $('kgnStoreNoticeTitle').textContent = notice?.title || '';
+  $('kgnStoreNoticeBody').textContent = notice?.body || '';
+}
+async function refreshStorefrontPromotions() {
+  if (!$('kgnStoreOffers') || !sb) return;
+  const request = ++storefrontRead;
+  let visible = [];
+  try {
+    const { data, error } = await sb.from('kgn_storefront_promotions')
+      .select('section,product_ids,title,body').eq('visible', true);
+    if (!error && Array.isArray(data)) visible = data;
+  } catch { /* An unavailable promotion feed must not interrupt catalogue loading. */ }
+  if (request !== storefrontRead) return;
+  storefrontPromotions = visible;
+  renderStorefrontPromotions();
+}
+function renderAll(){renderFilters();renderHome();renderCatalog();renderStorefrontPromotions();renderCart()}
 function setPage(next){if(!$(next))return;page=next;document.querySelectorAll('.page').forEach(e=>e.classList.toggle('active',e.id===next));document.querySelectorAll('.navbtn').forEach(e=>{e.classList.toggle('active',e.dataset.page===next);if(e.dataset.page===next)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current')});if(next==='enquiry')renderCart();if(next==='catalog'||next==='new')renderCatalog();window.scrollTo({top:0,behavior:'instant'})}
 function applyLang(next){lang=['hi','en','ur'].includes(next)?next:'hi';document.documentElement.lang=lang;document.documentElement.dir=lang==='ur'?'rtl':'ltr';document.body.dir=lang==='ur'?'rtl':'ltr';document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===lang)));document.querySelectorAll('[data-i]').forEach(e=>{const v=tr(e.dataset.i);if(typeof v==='string')e.textContent=v});document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=tr(e.dataset.ph));storeSet('kgn_lang',lang);renderAll()}
 function makeMessage(){const lines=lang==='hi'?['नमस्ते K.G.N. Fashion Zone,','मुझे थोक कपड़ों के लिए जानकारी चाहिए।']:lang==='ur'?['السلام علیکم K.G.N. Fashion Zone،','مجھے ہول سیل ملبوسات کی معلومات چاہیے۔']:['Hello K.G.N. Fashion Zone,','Please share wholesale garment details.'];const buyer=$('buyerName').value.trim(),city=$('buyerCity').value.trim();if(buyer)lines.push(tr('buyer')+': '+buyer);if(city)lines.push(tr('city')+': '+city);for(const p of products.filter(p=>cart[p.id]>0)){const amount=p.saleRate??p.rate;lines.push('• '+displayName(p)+' × '+cart[p.id]+(amount!==null?' · '+money(amount)+'/'+tr('units')[p.unit]:'')+(p.sku?' · '+p.sku:''))}lines.push(lang==='hi'?'कृपया वास्तविक स्टॉक, साइज़, रंग और कुल थोक रेट बताइए। यह केवल इन्क्वायरी है।':lang==='ur'?'براہِ کرم اسٹاک، سائز، رنگ اور ہول سیل ریٹ بتائیں۔ یہ صرف انکوائری ہے۔':'Please confirm actual stock, sizes, colours and wholesale rates. This is an enquiry only.');return lines.join('\n')}
@@ -79,7 +112,7 @@ function sendWhatsAppEnquiry() {
  window.location.href = destination.href;
 }
 function initEvents(){document.addEventListener('click',e=>{const go=e.target.closest('[data-page]');if(go){setPage(go.dataset.page);return}const l=e.target.closest('[data-lang]');if(l){applyLang(l.dataset.lang);return}const filter=e.target.closest('[data-filter]');if(filter){cat=filter.dataset.filter;renderFilters();renderCatalog();return}const c=e.target.closest('[data-category]');if(c){cat=c.dataset.category;setPage('catalog');renderFilters();return}const add=e.target.closest('[data-add]');if(add){if(window.KGNRetailer&&!window.KGNRetailer.allowed()){window.KGNRetailer.open();return;}const id=add.dataset.add;cart[id]=Math.min(999,(cart[id]||0)+1);storeSet('kgn_v11_cart',JSON.stringify(cart));renderAll();toast(tr('added'));return}const qty=e.target.closest('[data-qty]');if(qty){const id=qty.dataset.qty;cart[id]=(cart[id]||0)+Number(qty.dataset.d);if(cart[id]<=0)delete cart[id];storeSet('kgn_v11_cart',JSON.stringify(cart));renderAll();return}const slide=e.target.closest('[data-slide]');if(slide)moveSlide(Number(slide.dataset.slide))});$('searchInput').addEventListener('input',()=>{if(page!=='catalog')setPage('catalog');renderCatalog()});$('clearSearch').onclick=()=>{$('searchInput').value='';renderCatalog()};$('sendEnquiry').onclick=sendWhatsAppEnquiry;$('copyEnquiry').onclick=()=>copyText(makeMessage())}
-async function refreshCloud(){if(!cloudConfigured)return;setStatus('Cloud catalog से जानकारी लोड हो रही है…');try{const {data,error}=window.KGNRetailer?{data:await window.KGNRetailer.catalog(),error:null}:await sb.from('products').select('*').eq('published',true).order('updated_at',{ascending:false}).limit(250);if(error)throw error;const cfg=await sb.from('store_settings').select('festive_enabled').eq('id',1).maybeSingle();if(cfg.error)throw cfg.error;const rows=data||[];const garmentCategories=new Map();
+async function refreshCloud(){if(!cloudConfigured)return;void refreshStorefrontPromotions();setStatus('Cloud catalog से जानकारी लोड हो रही है…');try{const {data,error}=window.KGNRetailer?{data:await window.KGNRetailer.catalog(),error:null}:await sb.from('products').select('*').eq('published',true).order('updated_at',{ascending:false}).limit(250);if(error)throw error;const cfg=await sb.from('store_settings').select('festive_enabled').eq('id',1).maybeSingle();if(cfg.error)throw cfg.error;const rows=data||[];const garmentCategories=new Map();
 try {
  for(let start=0;start<rows.length && typeof sb.rpc==='function';start+=250){
   const {data: labels}=await sb.rpc('kgn_catalog_garment_categories',{p_ids:rows.slice(start,start+250).map(row=>row.id)});
