@@ -4,6 +4,8 @@ type Job = {
   order_id: string;
   order_number?: number;
   audience: 'customer' | 'staff';
+  payment_status?: string;
+  payment_method?: string;
   dispatch_claim: string;
   phone: string;
   recipient_name: string;
@@ -33,7 +35,11 @@ async function sendToBotbiz(job: Job): Promise<Outcome> {
     name: job.recipient_name.trim().slice(0, 100),
     order_id: job.order_number ? String(job.order_number) : job.order_id,
     amount: (job.amount_paise / 100).toFixed(2),
-    payment_state: 'भुगतान प्राप्त',
+    payment_state: job.payment_status === undefined || job.payment_status === 'paid'
+      ? 'भुगतान प्राप्त'
+      : job.payment_status === 'unpaid'
+        ? job.payment_method === 'cod' ? 'कैश ऑन डिलीवरी' : 'ऑनलाइन भुगतान बाकी'
+        : 'भुगतान की स्थिति एडमिन में देखें',
   });
   const key = await crypto.subtle.importKey('raw', encoder.encode(job.route.key), {
     name: 'HMAC', hash: 'SHA-256',
