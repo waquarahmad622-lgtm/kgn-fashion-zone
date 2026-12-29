@@ -26,6 +26,12 @@
   let ownerKnown = false;
   let loadingReceipt = false;
   let paymentVerified = false;
+  const downloadButton = document.createElement('button');
+  downloadButton.type = 'button';
+  downloadButton.hidden = true;
+  downloadButton.textContent = 'बिल PDF डाउनलोड करें';
+  downloadButton.onclick = downloadIssuedPdf;
+  byId('print').before(downloadButton);
 
   function showSignIn(show) {
     signIn.hidden = !show;
@@ -70,6 +76,7 @@
     paymentVerified = false;
     receipt.hidden = true;
     issuedReceipt = false;
+    downloadButton.hidden = true;
     window.KGNCompositionBill.clear();
     status.textContent = 'रसीद खोली जा रही है…';
     try {
@@ -115,6 +122,8 @@
           byId('issuerStamp').setAttribute('src', stamp);
           byId('issuerMarks').hidden = false;
           issuedReceipt = true;
+          downloadButton.hidden = !paymentVerified;
+          if (paymentVerified) byId('print').textContent = 'बिल प्रिंट करें';
         } else showReceipt(data);
       }
       else status.textContent = 'इस खाते के लिए बिल / भुगतान विवरण उपलब्ध नहीं है। अपने ऑर्डर वाले खाते से लॉगिन करें।';
@@ -159,6 +168,39 @@
         img.addEventListener('error', failed, {once: true});
       }
     });
+  }
+
+  async function downloadIssuedPdf() {
+    if (downloadButton.disabled || !issuedReceipt || !paymentVerified || receipt.hidden) return;
+    const current = request;
+    downloadButton.disabled = true;
+    try {
+      const {data: {session}} = await client.auth.getSession();
+      if (!session?.access_token) throw new Error('Sign-in required');
+      const response = await fetch(config.url + '/functions/v1/kgn-bill-pdf', {
+        method: 'POST',
+        headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
+        body: JSON.stringify({order: orderId}),
+      });
+      if (!response.ok || response.headers.get('Content-Type') !== 'application/pdf') {
+        throw new Error('Issued PDF unavailable');
+      }
+      const pdf = await response.blob();
+      if (current !== request || receipt.hidden) return;
+      const url = URL.createObjectURL(pdf);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'KGN-Bill-' + byId('billNo').textContent.trim() + '.pdf';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      status.textContent = '';
+    } catch {
+      if (current === request) status.textContent = 'बिल PDF डाउनलोड नहीं हो सकी। फिर से कोशिश करें।';
+    } finally {
+      downloadButton.disabled = false;
+    }
   }
 
   async function printReceipt() {
