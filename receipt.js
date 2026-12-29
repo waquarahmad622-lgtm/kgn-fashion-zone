@@ -43,6 +43,21 @@
 
   function showReceipt(order) {
     window.KGNCompositionBill.render(order);
+    byId('receiptOrderDate')?.remove();
+    const orderDate = order.order_date;
+    if (typeof orderDate === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(orderDate)) {
+      const calendarDate = new Date(orderDate + 'T00:00:00Z');
+      if (Number.isFinite(calendarDate.getTime()) && calendarDate.toISOString().slice(0, 10) === orderDate) {
+        const date = document.createElement('time');
+        date.dateTime = orderDate;
+        date.textContent = orderDate;
+        const row = document.createElement('p');
+        row.id = 'receiptOrderDate';
+        row.className = 'small';
+        row.append('ऑर्डर की तारीख: ', date);
+        byId('orderId').closest('p').after(row);
+      }
+    }
     paymentVerified = order.payment_verified === true;
     byId('paidMark').hidden = !paymentVerified;
     status.textContent = '';
