@@ -31,7 +31,7 @@ const source = ts.transpileModule(fs.readFileSync(path.join(root,'index.ts'),'ut
 assert.deepEqual((source.diagnostics||[]).filter(x=>x.category===ts.DiagnosticCategory.Error),[]);
 const serial = value => JSON.parse(JSON.stringify(value));
 const fixtureProduct = n => ({id:`00000000-0000-0000-0000-${String(n).padStart(12,'0')}`,
-  sku:`KGN-${n}`,name_hi:'Fixture product',unit:'piece',size_options:['16-18'],size_rates:{'16-18':135},
+  sku:`KGN-${n}`,wa_purchase_code:1000+n,name_hi:'Fixture product',unit:'piece',size_options:['16-18'],size_rates:{'16-18':135},
   public_image_paths:[`products/fixture-${n}.jpg`],image_paths:['products/private.jpg']});
 
 function setup(options={}) {
@@ -145,5 +145,26 @@ if(require.main===module)(async()=>{
     ['wrong method',{}, {method:'GET'},405],
   ])await check(name+' clears every prior mapped field',async()=>{const r=await setup().invoke(body,extra);assert.equal(r.status,status);cleared(r);});
   await check('rejected bot authentication clears every prior mapped field',async()=>{const r=await setup({bot:false}).invoke();assert.equal(r.status,403);cleared(r);});
+  await check('short and original purchase commands select the same published product',async()=>{
+    const product={...fixtureProduct(1),pack_options:[3,6]};
+    const f=setup({
+      products:query=>query.filters.some(([op,key,value])=>op==='eq' &&
+        ((key==='id' && value===product.id) || (key==='wa_purchase_code' && value===product.wa_purchase_code)))
+        ? product : null,
+      stock:ids=>ids.map(id=>({id,managed:true,available:{'16-18':36},total_available:36})),
+    });
+    const key=checkout.listingProductKey(product.id);
+    for (const command of ['KGNSHOP P1001','KGNSHOP '+key]) {
+      const result=await f.invoke({sku:command,preview:true},{headers:{'x-kgn-whatsapp-action':'catalog_card'}});
+      assert.equal(result.body.state,'catalog_approved');
+      assert.equal(result.body.product_key,key);
+    }
+    for (const command of ['KGNSHOP P9999','KGNSHOP P1001 extra']) {
+      const result=await f.invoke({sku:command,preview:true},{headers:{'x-kgn-whatsapp-action':'catalog_card'}});
+      assert.equal(result.body.state,'catalog_notice');
+      assert.equal(result.body.product_key,'');
+    }
+    assert.equal(gallery.cataloguePurchaseUrl(key), 'https://wa.me/917388111630?text=KGNSHOP+'+key);
+  });
   console.log(passed+'/'+passed+' catalogue HTTP fixture checks passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
