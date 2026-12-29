@@ -15,7 +15,7 @@ function localModule(file) {
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}, reportDiagnostics:true,
   });
   assert.deepEqual((compiled.diagnostics||[]).filter(x=>x.category===ts.DiagnosticCategory.Error),[]);
-  vm.runInNewContext(compiled.outputText,{exports:result.exports,module:result,TextEncoder,crypto:webcrypto,atob,btoa,Buffer});
+  vm.runInNewContext(compiled.outputText,{exports:result.exports,module:result,URL,TextEncoder,crypto:webcrypto,atob,btoa,Buffer});
   modules.set(file,result.exports);
   return result.exports;
 }
