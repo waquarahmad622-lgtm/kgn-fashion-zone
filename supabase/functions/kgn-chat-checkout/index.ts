@@ -370,8 +370,10 @@ Deno.serve(async request => {
     }
 
     if (action === 'catalog_card') {
-      const purchase = readCataloguePurchase(body.purchase_command);
-      const purchaseAttempt = typeof body.purchase_command === 'string' && /^\s*KGNSHOP\b/i.test(body.purchase_command);
+      // The Botbiz entry passes the inbound message through the existing SKU field.
+      const purchaseCommand = body.purchase_command ?? body.sku;
+      const purchase = readCataloguePurchase(purchaseCommand);
+      const purchaseAttempt = typeof purchaseCommand === 'string' && /^\s*KGNSHOP\b/i.test(purchaseCommand);
       const sku = purchase ?? body.sku;
       const cartChoice = purchaseAttempt ? '' : typeof body.choice === 'string' ? body.choice : '';
       const unavailable = (message: string) => reply('catalog_notice', message, { product_key: '', cart_choice: cartChoice });
@@ -490,7 +492,7 @@ Deno.serve(async request => {
     const policy = config.policy_version;
     const now = Math.floor(Date.now() / 1000);
     if (action==='cart_options' || action==='cart_add') {
-      const sku=body.sku;
+      const sku=readCataloguePurchase(body.sku) ?? body.sku;
       if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
       let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
       const unavailableCart = !cart && typeof body.cart === 'string' && body.cart.startsWith('cart.');
