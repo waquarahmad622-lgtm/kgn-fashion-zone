@@ -20,7 +20,7 @@ let passed=0;
 function checkPurchaseButton(url, product) {
   const whatsapp = new URL(url);
   assert.equal(whatsapp.origin,'https://wa.me');
-  assert.equal(whatsapp.searchParams.get('text'),'KGNSHOP P'+product.id.replaceAll('-','').toUpperCase());
+  assert.equal(whatsapp.searchParams.get('text'),'KGNSHOP P'+product.wa_purchase_code);
 }
 async function check(name,fn){await fn();passed++;console.log('PASS '+name);}
 function sendFixture(p,options={}){return setup({action:'gallery_send',products,providerFetch:p.fetch,...options});}
@@ -152,7 +152,7 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     assert.equal(card.body.product_key,sku);
     assert.equal(card.body.next_cursor,'page:'+product.id);
     assert.equal(new URL(card.body.button_url).searchParams.get('product'),product.id);
-    assert.equal(new URL(card.body.purchase_url).searchParams.get('text'),'KGNSHOP '+sku);
+    assert.equal(new URL(card.body.purchase_url).searchParams.get('text'),'KGNSHOP P'+product.wa_purchase_code);
     assert.doesNotMatch(p.calls[0].caption,/https?:\/\//);
     checkPurchaseButton(card.body.purchase_url,product);
     const options={action:'gallery_purchase_options',products:{...product,pack_options:[3,6],stock_qty:36},

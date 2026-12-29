@@ -3,7 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
 import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
-import { buildGalleryResponse, emptyGalleryFields, readCataloguePurchase } from './catalog-gallery.mjs';
+import { buildGalleryResponse, emptyGalleryFields, readCataloguePurchase, readShortPurchaseCode } from './catalog-gallery.mjs';
 import { basketOptions, basketQuantityMenu, basketQuantitySelection, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
 const url = Deno.env.get('SUPABASE_URL')!;
@@ -26,11 +26,11 @@ async function readSizeStock(ids: string[]) {
   return readSizeStockRows(data, ids);
 }
 
-async function findPublishedProduct(productKey: string) {
+async function findPublishedProduct(productKey: string, shortPurchaseCode?: number) {
   const id = listingProductId(productKey);
   const result = await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty,public_image_paths')
     .eq('published', true)
-    .eq(id ? 'id' : 'sku', id || productKey).maybeSingle();
+    .eq(id ? 'id' : shortPurchaseCode ? 'wa_purchase_code' : 'sku', id ?? shortPurchaseCode ?? productKey).maybeSingle();
   if (result.error || !result.data) return result;
   const stock = await readSizeStock([result.data.id]);
   const summary = stock?.get(result.data.id);
@@ -245,7 +245,7 @@ Deno.serve(async request => {
       const approved = eligibility.data.length === 1;
       // Guests do not even select the rate or original-photo columns.
       let query = db.from('products').select(approved
-        ? 'id,sku,name_hi,name_en,unit,size_options,size_rates,public_image_paths'
+        ? 'id,sku,name_hi,name_en,unit,size_options,size_rates,public_image_paths,wa_purchase_code'
         : 'id,public_image_paths').eq('published', true).order('id').limit(purchaseGallery ? 2 : 5);
       if (cardCursor || uuid.test(cursor.slice(5))) query = query.gt('id', cursor.slice(5));
       const { data, error } = await query;
@@ -373,7 +373,7 @@ Deno.serve(async request => {
       const unavailable = (message: string) => reply('catalog_notice', message, { product_key: '', cart_choice: cartChoice });
       if ((purchaseAttempt && !purchase) || !validProductKey(sku)) return unavailable(refresh);
       const [{ data: product, error }, eligibility] = await Promise.all([
-        findPublishedProduct(sku), approvedRetailers(phone),
+        findPublishedProduct(sku, readShortPurchaseCode(purchase)), approvedRetailers(phone),
       ]);
       if (error || eligibility.error) return unavailable(temporary);
       if (!product) return unavailable(refresh);
@@ -486,7 +486,9 @@ Deno.serve(async request => {
     const policy = config.policy_version;
     const now = Math.floor(Date.now() / 1000);
     if (action==='cart_options' || action==='cart_add') {
-      const sku=readCataloguePurchase(body.sku) ?? body.sku;
+      const purchase = readCataloguePurchase(body.sku);
+      const sku = purchase ?? body.sku;
+      const shortPurchaseCode = readShortPurchaseCode(purchase);
       if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
       let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
       const unavailableCart = !cart && typeof body.cart === 'string' && body.cart.startsWith('cart.');
@@ -511,7 +513,7 @@ Deno.serve(async request => {
           const options = basketRemovalOptions(cart, products, removalPage, includeMenu);
           return reply('cart_options', '', {data: includeMenu ? [...options, menuOption] : options});
         }
-        const {data:product,error}=await findPublishedProduct(sku);
+        const {data:product,error}=await findPublishedProduct(sku, shortPurchaseCode);
         if (error || (!product && !cart)) return reply('invalid',refresh,{data:[]});
         const options = basketOptions(sku, product ?? undefined, cart, body.choice, includeMenu);
         return reply('cart_options', '', {data: includeMenu ? [...options, menuOption] : options});
@@ -607,7 +609,7 @@ Deno.serve(async request => {
       }
       const row=rowFromVariant(sku,edited ? edited[3] : body.choice);
       if (!row) return reply('cart_open','साइज़ और पीस फिर चुनें।',{cart_token:token});
-      const {data:product,error}=await findPublishedProduct(sku);
+      const {data:product,error}=await findPublishedProduct(sku, shortPurchaseCode);
       if (error || !product) return reply('cart_open',refresh,{cart_token:token});
       row.sku=listingProductKey(product.id);
       const sameSize=(r:Row)=>r.sku===row.sku&&r.size===row.size;
