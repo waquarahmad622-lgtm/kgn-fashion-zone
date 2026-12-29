@@ -17,14 +17,10 @@ function provider(result=()=>accepted()){
   }};
 }
 let passed=0;
-function checkPurchaseLinks(caption, product) {
-  const links = caption.split('\n').filter(line => line.startsWith('https://'));
-  assert.equal(links.length,2);
-  const whatsapp = new URL(links[0]);
+function checkPurchaseButton(url, product) {
+  const whatsapp = new URL(url);
   assert.equal(whatsapp.origin,'https://wa.me');
   assert.equal(whatsapp.searchParams.get('text'),'KGNSHOP P'+product.id.replaceAll('-','').toUpperCase());
-  assert.equal(new URL(links[1]).searchParams.get('product'),product.id);
-  assert.ok(caption.length <= 1024);
 }
 async function check(name,fn){await fn();passed++;console.log('PASS '+name);}
 function sendFixture(p,options={}){return setup({action:'gallery_send',products,providerFetch:p.fetch,...options});}
@@ -87,7 +83,7 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     ['empty catalogue',{products:[]}],
   ])await check(name+' fails before sending',async()=>{const p=provider(),r=await sendFixture(p,options).invoke();assert.equal(p.calls.length,0);assert.equal(r.body.state,'gallery_error');cleared(r);});
 
-  await check('native-button cards include product-specific purchase links and return the same CTA URLs', async()=>{
+  await check('native-button cards keep captions clean and return exact product CTA URLs', async()=>{
     const all=[1,2,3,4,5,6].map(fixtureProduct), p=provider();
     const fixture=sendFixture(p,{action:'gallery_send_card',products:query=>{
       const after=query.filters.find(filter=>filter[0]==='gt')?.[2]||'';
@@ -101,7 +97,8 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
       assert.equal(new URL(result.body.button_url).searchParams.get('product'),all[i].id);
       assert.equal(p.calls.length,i+1);
       assert.match(p.calls[i].caption,/₹135\.00/);
-      checkPurchaseLinks(p.calls[i].caption,all[i]);
+      assert.doesNotMatch(p.calls[i].caption,/https?:\/\//);
+      checkPurchaseButton(result.body.purchase_url,all[i]);
       assert.equal(result.body.whatsapp_url,result.body.purchase_url);
       assert.equal(result.body.cards,undefined);
       cursor=result.body.next_cursor;
@@ -120,7 +117,7 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     ]);
     p.calls.forEach((row,i)=>{
       assert.ok(row.caption.startsWith((i+1)+'. '));
-      checkPurchaseLinks(row.caption,pictured[i]);
+      assert.doesNotMatch(row.caption,/https?:\/\//);
     });
     const fail=await sendFixture(provider(()=>({ok:false})),{action:'catalog_photos_with_menu'}).invoke();
     assert.deepEqual(fail.body.data.map(row=>row.id),['menu:main']);
@@ -133,7 +130,7 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     assert.equal(m.calls.length,4);
     m.calls.forEach((call,i)=>{
       assert.ok(call.caption.startsWith((i+1)+'. '));
-      checkPurchaseLinks(call.caption,products[i]);
+      assert.doesNotMatch(call.caption,/https?:\/\//);
     });
     assert.equal(card.body.selection,[...ids,next].join('|'));
     const opts={action:'gallery_purchase_page_options',products:[...products.slice(0,4)].reverse()};
@@ -156,7 +153,8 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
     assert.equal(card.body.next_cursor,'page:'+product.id);
     assert.equal(new URL(card.body.button_url).searchParams.get('product'),product.id);
     assert.equal(new URL(card.body.purchase_url).searchParams.get('text'),'KGNSHOP '+sku);
-    checkPurchaseLinks(p.calls[0].caption,product);
+    assert.doesNotMatch(p.calls[0].caption,/https?:\/\//);
+    checkPurchaseButton(card.body.purchase_url,product);
     const options={action:'gallery_purchase_options',products:{...product,pack_options:[3,6],stock_qty:36},
       stock:ids=>ids.map(id=>({id,managed:true,available:{'16-18':36},total_available:36}))};
     const order=await setup(options).invoke({sku,next:card.body.next_cursor});
