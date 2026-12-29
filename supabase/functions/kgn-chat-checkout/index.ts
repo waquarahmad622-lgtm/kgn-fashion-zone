@@ -266,11 +266,12 @@ Deno.serve(async request => {
           if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
             return failure('gallery_error', galleryUnavailable);
           }
-          const photoCaption = (index + 1) + '. ' + card.button_body;
-          const buyLinks = body.purchase_links === true && card.purchase_url
-            ? '\n\nऐप से खरीदें\n' + card.button_url + '\nWhatsApp पर खरीदें\n' + card.purchase_url
+          const details = photosFirst ? (index + 1) + '. ' + card.button_body : card.button_body;
+          const links = card.purchase_url
+            ? '\n\nWhatsApp पर खरीदें\n' + card.purchase_url + '\nऐप से खरीदें\n' + card.button_url
             : '';
-          const caption = photosFirst ? photoCaption.slice(0, 1024 - buyLinks.length) + buyLinks : sendGalleryCard ? card.button_body : card.caption;
+          const caption = links ? details.slice(0, 1024 - links.length) + links
+            : photosFirst || sendGalleryCard ? details : card.caption;
           const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
@@ -312,14 +313,11 @@ Deno.serve(async request => {
           });
         }
         const nextCursor = hasMore ? (slot < 4 ? 'card:' : 'page:') + data[0].id : '';
-        // Keep the card's design reference attached even if the customer opens an older message.
-        const whatsapp = new URL('https://wa.me/917388111630');
-        const reference = String(data[0].sku || data[0].id).trim();
-        whatsapp.searchParams.set('text', 'KGN APP ENQUIRY\nइस डिज़ाइन का WhatsApp ऑर्डर चाहिए।\nडिज़ाइन: ' + reference);
+        const card = gallery.fields.cards[0];
         return reply(gallery.state, gallery.message, {
-          button_url: gallery.fields.cards[0].button_url,
-          whatsapp_url: approved ? whatsapp.toString() : '',
-          purchase_url: gallery.fields.cards[0].purchase_url,
+          button_url: card.button_url,
+          whatsapp_url: card.purchase_url,
+          purchase_url: card.purchase_url,
           next_cursor: nextCursor,
         });
       }
