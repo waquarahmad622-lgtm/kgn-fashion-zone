@@ -21,16 +21,24 @@ export function galleryMenuActions(approved) {
     : {rate_pack_button:"",order_button:""};
 }
 
-export function cataloguePurchaseUrl(productKey) {
+const shortPurchaseKey = /^P([1-9][0-9]{3,8})$/;
+
+export function readShortPurchaseCode(productKey) {
+  const digits = typeof productKey === "string" ? shortPurchaseKey.exec(productKey)?.[1] : undefined;
+  return digits === undefined ? undefined : Number(digits);
+}
+
+export function cataloguePurchaseUrl(productKey, shortCode) {
   if (!/^P[A-F0-9]{32}$/.test(productKey)) return "";
+  const shortKey = "P" + shortCode;
   const url = new URL("https://wa.me/917388111630");
-  url.searchParams.set("text", "KGNSHOP " + productKey);
+  url.searchParams.set("text", "KGNSHOP " + (readShortPurchaseCode(shortKey) ? shortKey : productKey));
   return url.href;
 }
 
 export function readCataloguePurchase(command) {
   if (typeof command !== "string" || command.length > 96) return null;
-  return /^KGNSHOP[ \t]+(P[A-F0-9]{32})$/i.exec(command.trim())?.[1].toUpperCase() ?? null;
+  return /^KGNSHOP[ \t]+(P(?:[A-F0-9]{32}|[1-9][0-9]{3,8}))$/i.exec(command.trim())?.[1].toUpperCase() ?? null;
 }
 
 export function buildGalleryResponse(rows, approved, imageUrlFor) {
@@ -71,7 +79,7 @@ export function buildGalleryResponse(rows, approved, imageUrlFor) {
     // still needs a full caption until the provider's button path is configured.
     cards.push({id:productId,image_url:imageUrl,caption:caption+"\n\n"+label+"\n"+url,
       button_body:caption,button_label:label,button_url:url,
-      purchase_url:approved===true?cataloguePurchaseUrl(productId):""});
+      purchase_url:approved===true?cataloguePurchaseUrl(productId,row.wa_purchase_code):""});
   }
   const next=rows.length>max&&uuid.test(rows[max-1]?.id||"")?"page:"+rows[max-1].id:"";
   const fields={...emptyGalleryFields(),...galleryMenuActions(approved),cards,card_count:cards.length,missing_photo_count:missing,next_cursor:next,registration_url:approved===true?"":registrationUrl,registration_button:approved===true?"":"दुकान रजिस्टर करें"};
