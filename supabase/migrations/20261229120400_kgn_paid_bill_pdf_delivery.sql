@@ -91,3 +91,48 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.kgn_check_paid_bill_pdf_claim(uuid,uuid,text) from public, anon, authenticated;
 grant execute on function public.kgn_check_paid_bill_pdf_claim(uuid,uuid,text) to service_role;
+
+-- Installing this job alone does not call Botbiz. The schedule checks the activation
+-- setting, payment evidence and customer consent before invoking the signed worker.
+create function private.kgn_tick_paid_bill_pdf() returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  clock_key text;
+  starts_at timestamptz;
+  stamp bigint;
+  mac text;
+begin
+  select decrypted_secret into clock_key from vault.decrypted_secrets where name='kgn_bill_pdf_clock';
+  select nullif(decrypted_secret,'')::timestamptz into starts_at
+    from vault.decrypted_secrets where name='kgn_bill_pdf_starts_at';
+  if clock_key is null or clock_key !~ '^[a-f0-9]{64}$' or starts_at is null or starts_at > now() then
+    return;
+  end if;
+  if not exists (
+    select 1 from private.kgn_issued_composition_bills b
+    join private.kgn_bill_payment_evidence e on e.order_id=b.order_id and e.retailer_user_id=b.retailer_user_id
+    join public.kgn_orders o on o.id=b.order_id and o.retailer_user_id=b.retailer_user_id
+    join public.kgn_retailers r on r.user_id=b.retailer_user_id
+    left join private.kgn_paid_bill_pdf_delivery d on d.order_id=b.order_id
+    where (b.issued_at >= starts_at or e.verified_at >= starts_at)
+      and b.snapshot ? 'order_date' and o.status not in ('cancelled','expired')
+      and o.payment_status='paid' and o.whatsapp_receipt_consent_at is not null
+      and r.status='approved' and o.phone ~ '^[6-9][0-9]{9}$'
+      and right(regexp_replace(r.phone,'[^0-9]','','g'),10)=o.phone
+      and (d.order_id is null or (d.state='retry' and d.attempts<3 and d.updated_at < now()-interval '5 minutes')
+        or (d.state='sending' and d.updated_at < now()-interval '10 minutes'))
+  ) then return; end if;
+  stamp := floor(extract(epoch from clock_timestamp()))::bigint;
+  mac := encode(extensions.hmac('kgn-bill-pdf:v1:'||stamp,clock_key,'sha256'),'hex');
+  perform net.http_post(
+    url := 'https://vmvyubzpuncasirgjptn.supabase.co/functions/v1/kgn-bill-pdf-dispatch',
+    body := '{}'::jsonb,
+    headers := jsonb_build_object('Content-Type','application/json',
+      'x-kgn-dispatch-time',stamp::text,'x-kgn-dispatch-signature',mac),
+    timeout_milliseconds := 20000
+  );
+end;
+$$;
+revoke all on function private.kgn_tick_paid_bill_pdf() from public, anon, authenticated, service_role;
+
+select cron.schedule('kgn-paid-bill-pdf-dispatch','* * * * *','select private.kgn_tick_paid_bill_pdf()');
