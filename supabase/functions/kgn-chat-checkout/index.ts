@@ -266,12 +266,8 @@ Deno.serve(async request => {
           if (current.error || !Array.isArray(current.data) || (approved && current.data.length !== 1)) {
             return failure('gallery_error', galleryUnavailable);
           }
-          const details = photosFirst ? (index + 1) + '. ' + card.button_body : card.button_body;
-          const links = card.purchase_url
-            ? '\n\nWhatsApp पर खरीदें\n' + card.purchase_url + '\nऐप से खरीदें\n' + card.button_url
-            : '';
-          const caption = links ? details.slice(0, 1024 - links.length) + links
-            : photosFirst || sendGalleryCard ? details : card.caption;
+          const caption = photosFirst ? (index + 1) + '. ' + card.button_body
+            : sendGalleryCard ? card.button_body : card.caption;
           const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
