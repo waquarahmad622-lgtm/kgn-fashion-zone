@@ -33,6 +33,33 @@
   downloadButton.onclick = downloadIssuedPdf;
   byId('print').before(downloadButton);
 
+  const deliveryBox = document.createElement('p');
+  deliveryBox.hidden = true;
+  const deliveryLink = document.createElement('a');
+  deliveryLink.textContent = 'डिलीवरी पता दें';
+  deliveryBox.append(deliveryLink);
+  status.after(deliveryBox);
+
+  async function showDeliveryLink(session, current) {
+    try {
+      const response = await fetch(config.url + '/functions/v1/kgn-chat-checkout?form=delivery-link', {
+        method: 'POST', cache: 'no-store',
+        headers: {Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json'},
+        body: JSON.stringify({order: orderId}),
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (current !== request || data.address_required !== true) return;
+      const target = new URL(data.url, location.href);
+      const expected = new URL('./whatsapp-delivery.html', location.href);
+      if (target.origin !== expected.origin || target.pathname !== expected.pathname || !target.hash) return;
+      deliveryLink.href = target.href;
+      deliveryBox.hidden = false;
+    } catch {
+      // The receipt remains available if the address service is temporarily unreachable.
+    }
+  }
+
   function showSignIn(show) {
     signIn.hidden = !show;
   }
@@ -73,6 +100,8 @@
   async function loadReceipt() {
     const current = ++request;
     loadingReceipt = true;
+    deliveryBox.hidden = true;
+    deliveryLink.removeAttribute('href');
     paymentVerified = false;
     receipt.hidden = true;
     issuedReceipt = false;
@@ -96,6 +125,7 @@
       if (current !== request) return;
       if (error) throw error;
       showSignIn(!data);
+      if (data?.payment_verified === true && session.access_token) void showDeliveryLink(session, current);
       if (data?.bill_pending === true) {
         const reasons = {
           billing_profile_required: 'ग्राहक की बिलिंग जानकारी पूरी होना बाकी है।',
@@ -237,6 +267,8 @@
     if (['SIGNED_IN', 'SIGNED_OUT', 'INITIAL_SESSION'].includes(event)) {
       ++request;
       ownerKnown = false;
+      deliveryBox.hidden = true;
+      deliveryLink.removeAttribute('href');
       paymentVerified = false;
       issuedReceipt = false;
       receipt.hidden = true;
