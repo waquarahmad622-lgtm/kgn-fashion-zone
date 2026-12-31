@@ -56,6 +56,7 @@
       const expected = new URL('./whatsapp-delivery.html', location.href);
       if (target.origin !== expected.origin || target.pathname !== expected.pathname || !target.hash) return;
       deliveryLink.href = target.href;
+      deliveryLink.textContent = data.billing_required && !data.delivery_required ? 'बिलिंग जानकारी दें' : 'डिलीवरी पता दें';
       deliveryBox.hidden = false;
       if (openDelivery) location.replace(target.href);
     } catch {
