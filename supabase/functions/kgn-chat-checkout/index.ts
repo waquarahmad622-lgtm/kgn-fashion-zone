@@ -117,6 +117,38 @@ function addressFormResponse(message: string, status: number) {
   } });
 }
 
+// The existing paid-receipt CTA can open the same short-lived address form.
+async function receiptAddressLink(request: Request) {
+  if (request.headers.get('origin') !== addressFormOrigin) return new Response(null, {status: 403});
+  const headers = new Headers(addressFormResponse('', 200).headers);
+  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  const respond = (body: object, status = 200) => Response.json(body, {status, headers});
+  if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers});
+  if (request.method !== 'POST') return respond({}, 405);
+  const bearer = /^Bearer ([A-Za-z0-9._-]{1,4096})$/.exec(request.headers.get('authorization') || '');
+  if (!bearer) return respond({}, 401);
+  try {
+    const raw = await request.text();
+    if (raw.length > 160) return respond({}, 400);
+    const reference = JSON.parse(raw)?.order;
+    if (typeof reference !== 'string' || !(/^[1-9][0-9]{4,14}$/.test(reference) || uuid.test(reference))) {
+      return respond({}, 400);
+    }
+    const {data: identity, error: authError} = await db.auth.getUser(bearer[1]);
+    if (authError || !identity.user) return respond({}, 401);
+    const {data: order, error} = await db.from('kgn_orders').select('id')
+      .eq('retailer_user_id', identity.user.id)
+      .eq(uuid.test(reference) ? 'id' : 'order_number', reference)
+      .eq('status', 'confirmed').eq('payment_status', 'paid')
+      .eq('whatsapp_delivery_pending', true).maybeSingle();
+    if (error) return respond({}, 503);
+    if (!order) return respond({address_required: false});
+    return respond({address_required: true, url: await addressFormLink(order.id)});
+  } catch {
+    return respond({}, 400);
+  }
+}
+
 async function submitAddressForm(request: Request) {
   if (request.headers.get('origin') !== addressFormOrigin) return new Response(null, { status: 403 });
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: addressFormResponse('', 200).headers });
@@ -164,7 +196,9 @@ async function submitAddressForm(request: Request) {
 }
 
 Deno.serve(async request => {
-  if (new URL(request.url).searchParams.get('form') === 'delivery') return submitAddressForm(request);
+  const form = new URL(request.url).searchParams.get('form');
+  if (form === 'delivery') return submitAddressForm(request);
+  if (form === 'delivery-link') return receiptAddressLink(request);
   const requestedAction = request.headers.get('x-kgn-whatsapp-action');
   const menuOption = { id: 'menu:main', name: 'मुख्य मेन्यू', description: 'दुकान का मुख्य मेन्यू खोलें' };
   const includeMenu = requestedAction === 'catalog_with_menu' || requestedAction === 'cart_options_with_menu';
