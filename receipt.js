@@ -5,7 +5,9 @@
   const status = byId('status');
   const receipt = byId('receipt');
   const signIn = byId('signIn');
-  const orderId = new URLSearchParams(location.search).get('order') || '';
+  const params = new URLSearchParams(location.search);
+  const orderId = params.get('order') || '';
+  const openDelivery = params.get('delivery') === '1';
   const numberedOrder = /^[1-9][0-9]{4,14}$/.test(orderId);
   const config = window.KGN_CLOUD_CONFIG;
   if (!numberedOrder && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(orderId)) {
@@ -55,6 +57,7 @@
       if (target.origin !== expected.origin || target.pathname !== expected.pathname || !target.hash) return;
       deliveryLink.href = target.href;
       deliveryBox.hidden = false;
+      if (openDelivery) location.replace(target.href);
     } catch {
       // The receipt remains available if the address service is temporarily unreachable.
     }
