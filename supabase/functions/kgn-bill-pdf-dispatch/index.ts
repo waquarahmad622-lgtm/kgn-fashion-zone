@@ -14,24 +14,21 @@ const hexString = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).p
 
 Deno.serve(async request => {
   if (request.method !== 'POST') return new Response(null,{status:405});
-  const clockKey = Deno.env.get('KGN_BILL_PDF_CLOCK_KEY') ?? '';
   const routeKey = Deno.env.get('KGN_BILL_PDF_BOTBIZ_KEY') ?? '';
-  const routeId = Deno.env.get('KGN_BILL_PDF_BOTBIZ_ROUTE') ?? '';
-  const startsAt = Deno.env.get('KGN_BILL_PDF_STARTS_AT') ?? '';
-  if (!hex.test(clockKey) || !hex.test(routeKey) || !uuid.test(routeId) || !Number.isFinite(Date.parse(startsAt))) {
-    return new Response(null,{status:503});
-  }
   const stamp = request.headers.get('x-kgn-dispatch-time') ?? '';
   const mac = request.headers.get('x-kgn-dispatch-signature') ?? '';
-  if (!/^\d{10}$/.test(stamp) || !hex.test(mac) || Math.abs(Date.now()/1000 - Number(stamp)) > 90) {
+  if (!/^\d{10}$/.test(stamp) || !hex.test(mac) || Math.abs(Date.now()/1000-Number(stamp))>90) {
     return new Response(null,{status:401});
   }
-  const authorized = await crypto.subtle.verify('HMAC', await hmacKey(clockKey, 'verify'),
-    Uint8Array.from(mac.match(/../g)!, pair => parseInt(pair,16)), encoder.encode('kgn-bill-pdf:v1:' + stamp));
-  if (!authorized) return new Response(null,{status:401});
-
+  if (!hex.test(routeKey)) return new Response(null,{status:503});
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     {auth:{persistSession:false}});
+  const config = await db.rpc('kgn_paid_bill_pdf_dispatch_config',{p_timestamp:Number(stamp),p_signature:mac});
+  if (config.error) return new Response(null,{status:503});
+  if (!config.data) return new Response(null,{status:401});
+  const routeId = config.data.route ?? '';
+  const startsAt = config.data.starts_at ?? '';
+  if (!uuid.test(routeId) || !Number.isFinite(Date.parse(startsAt))) return new Response(null,{status:503});
   const {data:job,error} = await db.rpc('kgn_claim_paid_bill_pdf',{p_from:startsAt});
   if (error) return new Response(null,{status:503});
   if (!job) return Response.json({claimed:0});
