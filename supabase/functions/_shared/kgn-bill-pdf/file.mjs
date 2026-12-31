@@ -14,7 +14,8 @@ export async function getOrCreateBillFile(db, bill, render) {
 
   const storage = db.storage.from(bucket);
   const filename = 'KGN-Bill-' + number + '.pdf';
-  const path = bill.id.toLowerCase() + '/' + filename;
+  // Presentation revision only: retain the original issued snapshot and legacy PDF.
+  const path = bill.id.toLowerCase() + '/app-layout-v2/' + filename;
   const existing = await storage.download(path);
   if (!existing.error && existing.data instanceof Blob) {
     return {path, filename, bytes: await readPdf(existing.data)};
@@ -57,3 +58,4 @@ function validatePdf(bytes) {
     throw new Error('Invalid bill PDF');
   }
 }
+
