@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>डिलीवरी पता · K.G.N. Fashion Zone</title>
 <link rel="stylesheet" href="./admin.css">
-<script src="./whatsapp-delivery.js" defer></script>
+<script src="./whatsapp-delivery.js?v=billing-1" defer></script>
 </head>
 <body>
 <main class="wrap">
@@ -15,11 +15,28 @@
  <p>K.G.N. FASHION ZONE</p>
  <p id="deliveryStatus" role="status" aria-live="polite"></p>
  <form id="deliveryForm" hidden>
+  <fieldset id="deliveryFields" hidden disabled>
+  <legend>डिलीवरी पता</legend>
   <label>डिलीवरी का मोबाइल नंबर<input name="mobile" type="tel" inputmode="tel" autocomplete="tel" required maxlength="13" pattern="(?:\+?91)?[6-9][0-9]{9}"></label>
   <label>पूरा पता<textarea name="address" autocomplete="street-address" required minlength="10" maxlength="450" rows="3"></textarea></label>
   <label>शहर<input name="city" autocomplete="address-level2" required minlength="2" maxlength="100"></label>
   <label>पिन कोड<input name="pin" inputmode="numeric" autocomplete="postal-code" required pattern="[1-9][0-9]{5}" maxlength="6"></label>
-  <button class="primary" type="submit">डिलीवरी पता सेव करें</button>
+  </fieldset>
+  <fieldset id="billingFields" hidden disabled>
+   <legend>बिलिंग जानकारी</legend>
+   <label>बिल पर नाम<input name="billingName" autocomplete="organization" required minlength="2" maxlength="100"></label>
+   <label>बिलिंग पता<textarea name="billingAddress" required minlength="10" maxlength="1000" rows="3"></textarea></label>
+   <label>GST स्थिति<select name="registration" required>
+    <option value="">चुनें</option>
+    <option value="gstin">GSTIN पंजीकृत</option>
+    <option value="uin">UIN</option>
+    <option value="unregistered">अपंजीकृत</option>
+   </select></label>
+   <label id="taxIdRow" hidden>GSTIN या UIN<input name="taxId" disabled minlength="15" maxlength="15" pattern="[0-9A-Za-z]{15}"></label>
+   <label>बिलिंग का दो अंकों वाला GST राज्य कोड <small>(उत्तर प्रदेश 09)</small><input name="stateCode" inputmode="numeric" required pattern="[0-9]{2}" maxlength="2"></label>
+   <label><input name="billingConfirmed" type="checkbox" required> मैं पुष्टि करता हूँ कि बिलिंग जानकारी सही है।</label>
+  </fieldset>
+  <button class="primary" type="submit">जानकारी सेव करें</button>
  </form>
 </section>
 </main>
