@@ -14,27 +14,29 @@ const hexString = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).p
 
 Deno.serve(async request => {
   if (request.method !== 'POST') return new Response(null,{status:405});
-  const routeKey = Deno.env.get('KGN_BILL_PDF_BOTBIZ_KEY') ?? '';
+  const routeKey = (Deno.env.get('KGN_BILL_PDF_BOTBIZ_KEY') ?? '').trim();
   const stamp = request.headers.get('x-kgn-dispatch-time') ?? '';
   const mac = request.headers.get('x-kgn-dispatch-signature') ?? '';
   if (!/^\d{10}$/.test(stamp) || !hex.test(mac) || Math.abs(Date.now()/1000-Number(stamp))>90) {
     return new Response(null,{status:401});
   }
-  if (!hex.test(routeKey)) return new Response(null,{status:503});
+  if (routeKey.length < 16 || routeKey.length > 512 || /[\r\n]/.test(routeKey)) return Response.json({error:'provider_key_configuration'},{status:503});
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     {auth:{persistSession:false}});
   const config = await db.rpc('kgn_paid_bill_pdf_dispatch_config',{p_timestamp:Number(stamp),p_signature:mac});
-  if (config.error) return new Response(null,{status:503});
+  if (config.error) return Response.json({error:'scheduler_configuration',code:config.error.code},{status:503});
   if (!config.data) return new Response(null,{status:401});
   const routeId = config.data.route ?? '';
   const startsAt = config.data.starts_at ?? '';
-  if (!uuid.test(routeId) || !Number.isFinite(Date.parse(startsAt))) return new Response(null,{status:503});
+  if (!uuid.test(routeId) || !Number.isFinite(Date.parse(startsAt))) return Response.json({error:'routing_configuration'},{status:503});
   const {data:job,error} = await db.rpc('kgn_claim_paid_bill_pdf',{p_from:startsAt});
   if (error) return new Response(null,{status:503});
   if (!job) return Response.json({claimed:0});
 
   let state = 'retry';
   let reference: string | null = null;
+  let providerStatus: number | null = null;
+  let providerError: string | null = null;
   try {
     const file = await getOrCreateBillFile(db, job.bill, async () => renderBillPdf(job.bill,{
       ...await billFonts(),
@@ -58,6 +60,12 @@ Deno.serve(async request => {
       method:'POST',body,redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{'Content-Type':'application/json','X-Webhook-Signature':'sha256='+digest},
     });
+    providerStatus = response.status;
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null);
+      const message = failure?.message ?? failure?.error;
+      if (typeof message === 'string' && /^[A-Za-z _.:!-]{1,120}$/.test(message)) providerError = message;
+    }
     if (response.ok) {
       const result = await response.json();
       const id = result?.data?.executionId;
@@ -73,5 +81,5 @@ Deno.serve(async request => {
     p_order_id:job.order_id,p_claim:job.claim,p_state:state,p_provider_ref:reference,
   });
   if (finished.error || finished.data !== true) return new Response(null,{status:503});
-  return Response.json({claimed:1,state});
+  return Response.json({claimed:1,state,provider_status:providerStatus,provider_error:providerError});
 });
