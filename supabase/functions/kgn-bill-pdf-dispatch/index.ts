@@ -50,7 +50,7 @@ Deno.serve(async request => {
     });
     if (check.error) throw new Error('PDF recipient check failed');
     if (check.data !== true) throw new Error('PDF recipient consent or ownership changed');
-    const body = JSON.stringify({phone:job.phone,mediaUrl:url.data.signedUrl});
+    const body = JSON.stringify({phone:job.phone,name:job.bill.recipient.name,mediaUrl:url.data.signedUrl});
     const digest = hexString(new Uint8Array(await crypto.subtle.sign('HMAC',
       await hmacKey(routeKey,'sign'),encoder.encode(body))));
 
