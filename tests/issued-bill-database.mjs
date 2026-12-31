@@ -111,6 +111,8 @@ try {
   const legacyOther = await seed({created_at: '2000-01-01T00:00:00Z', retailer_user_id: other});
   await paidFields(legacy); await paidEvent(legacy);
   await db.exec(readFileSync(new URL('../supabase/migrations/20261220072747_kgn_issued_composition_bill.sql', import.meta.url), 'utf8'));
+  const datePatch = readFileSync(new URL('../supabase/migrations/20261231141203_kgn_persist_issued_order_date.sql', import.meta.url), 'utf8');
+  await db.exec(datePatch); await db.exec(datePatch); // Guard migration idempotence.
 
   await check('setup gate defaults closed and migration performs no historical issuance', async () => {
     assert.deepEqual(await automationStatus(), {enabled: false, enabled_from: null, signer_ready: false});
@@ -181,6 +183,8 @@ try {
   let original;
   await check('new unpaid order receives its original same-number bill with system/configured signer provenance', async () => {
     original = await stored(placed);
+    const expectedOrderDate = await value("select (created_at at time zone 'Asia/Kolkata')::date::text as v from public.kgn_orders where id=$1", [placed.id]);
+    assert.equal(original.order_date, expectedOrderDate, 'New issued snapshot must retain order creation date for automatic PDF claims');
     const bill = await read(placed);
     assert.equal(bill.bill_issued, true); assert.equal(bill.order_number, placed.order_number);
     assert.equal(bill.payment_verified, false); assert.equal(bill.payment_status, 'unpaid'); assert.equal(bill.paid_at, null);
