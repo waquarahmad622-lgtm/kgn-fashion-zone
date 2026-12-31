@@ -107,8 +107,8 @@ async function addressFormLink(orderId: string) {
   return addressFormOrigin + addressFormPath + '#' + token;
 }
 
-function addressFormResponse(message: string, status: number) {
-  return Response.json({ message }, { status, headers: {
+function addressFormResponse(message: string, status: number, fields = {}) {
+  return Response.json({ message, ...fields }, { status, headers: {
     'Access-Control-Allow-Origin': addressFormOrigin,
     'Access-Control-Allow-Methods': 'POST',
     'Access-Control-Allow-Headers': 'Content-Type',
@@ -139,11 +139,13 @@ async function receiptAddressLink(request: Request) {
     const {data: order, error} = await db.from('kgn_orders').select('id')
       .eq('retailer_user_id', identity.user.id)
       .eq(uuid.test(reference) ? 'id' : 'order_number', reference)
-      .eq('status', 'confirmed').eq('payment_status', 'paid')
-      .eq('whatsapp_delivery_pending', true).maybeSingle();
+      .eq('payment_status', 'paid').maybeSingle();
     if (error) return respond({}, 503);
     if (!order) return respond({address_required: false});
-    return respond({address_required: true, url: await addressFormLink(order.id)});
+    const {data: form, error: formError} = await db.rpc('kgn_whatsapp_bill_form', {p_order: order.id});
+    if (formError) return respond({}, 503);
+    if (!form?.delivery_required && !form?.billing_required) return respond({address_required: false});
+    return respond({address_required: true, delivery_required: form.delivery_required, billing_required: form.billing_required, url: await addressFormLink(order.id)});
   } catch {
     return respond({}, 400);
   }
@@ -162,34 +164,34 @@ async function submitAddressForm(request: Request) {
     const orderId = await verifyOrderAddress(await key, body?.token);
     const expired = 'फ़ॉर्म की अवधि खत्म हो गई या पता पहले से सेव है। WhatsApp पर «डिलीवरी पता» फिर भेजें।';
     if (!orderId) return addressFormResponse(expired, 403);
-    const {data: order, error} = await db.from('kgn_orders').select('order_number,retailer_user_id,phone,status,payment_status,whatsapp_delivery_pending')
-      .eq('id', orderId).maybeSingle();
+    const checking = body.check === true;
+    const delivery = !checking && body.address ? deliveryInput(body.address) : null;
+    if (!checking && ((body.address && (!delivery || delivery.suffix)) ||
+      (!delivery && !body.billing))) {
+      return addressFormResponse('मोबाइल, पूरा पता, शहर और 6 अंकों का पिन कोड जाँचें।', 400);
+    }
+    const {data, error} = await db.rpc('kgn_whatsapp_bill_form', {
+      p_order: orderId,
+      p_delivery: checking ? null : delivery,
+      p_billing: checking ? null : body.billing ?? null,
+    });
     if (error) return addressFormResponse(temporary, 503);
-    if (order?.status !== 'confirmed' || !order.whatsapp_delivery_pending || !order.order_number || !order.retailer_user_id || !order.phone) {
-      return addressFormResponse(expired, 403);
+    if (data?.state === 'awaiting_payment') {
+      return addressFormResponse('भुगतान की पुष्टि का इंतज़ार है।', checking ? 202 : 403);
     }
-    if (order.payment_status !== 'paid') {
-      return addressFormResponse('भुगतान की पुष्टि का इंतज़ार है।', body.check === true ? 202 : 403);
+    if (data?.state === 'ready' && (data.delivery_required || data.billing_required)) {
+      return addressFormResponse('ऑर्डर के लिए नीचे दी गई जानकारी भरें।', 200, data);
     }
-    if (body.check === true) return addressFormResponse('डिलीवरी पता भरें।', 200);
-    const delivery = deliveryInput(body.address);
-    if (!delivery || delivery.suffix) return addressFormResponse('मोबाइल, पूरा पता, शहर और 6 अंकों का पिन कोड जाँचें।', 400);
-    const eligibility = await approvedRetailers(order.phone);
-    if (eligibility.error) return addressFormResponse(temporary, 503);
-    if (eligibility.data?.length !== 1 || eligibility.data[0].user_id !== order.retailer_user_id) {
-      return addressFormResponse(expired, 403);
+    if (data?.state === 'invalid_delivery') return addressFormResponse('डिलीवरी पता और मोबाइल नंबर जाँचें।', 400);
+    if (data?.state === 'invalid_billing') return addressFormResponse('बिलिंग नाम, पता, राज्य और GST जानकारी जाँचकर पुष्टि करें।', 400);
+    if (data?.state === 'saved') {
+      const bill = data.bill_issued ? ' बिल ऐप में उपलब्ध है।' : '';
+      return addressFormResponse('ऑर्डर #' + data.order + ' की जानकारी सेव हो गई।' + bill, 200);
     }
-    // Include the pending predicate in the write so concurrent submissions cannot overwrite the first one.
-    const saved = await db.from('kgn_orders').update({
-      address: delivery.address + '\nडिलीवरी मोबाइल ' + delivery.phone,
-      city: delivery.city, pincode: delivery.pin, delivery_phone: delivery.phone,
-      whatsapp_delivery_pending: false, updated_at: new Date().toISOString(),
-    }).eq('id', orderId).eq('retailer_user_id', order.retailer_user_id).eq('phone', order.phone)
-      .eq('status', 'confirmed').eq('payment_status', 'paid').eq('whatsapp_delivery_pending', true)
-      .select('order_number').maybeSingle();
-    if (saved.error) return addressFormResponse(temporary, 503);
-    if (!saved.data) return addressFormResponse(expired, 409);
-    return addressFormResponse('ऑर्डर #' + saved.data.order_number + ' का डिलीवरी पता और मोबाइल नंबर सेव हो गए।', 200);
+    if (data?.state === 'ready' || data?.state === 'already_saved') {
+      return addressFormResponse('इस ऑर्डर के लिए जानकारी पहले ही सेव है।', 409);
+    }
+    return addressFormResponse(expired, 403);
   } catch {
     return addressFormResponse('फ़ॉर्म दोबारा खोलें और डिलीवरी विवरण जाँचें।', 400);
   }
@@ -248,8 +250,13 @@ Deno.serve(async request => {
       };
       const status = labels[data.status] || 'स्थिति जाँचने के लिए टीम से बात करें';
       const paid = data.payment_status === 'paid' ? '\nभुगतान प्राप्त।' : '';
-      const address = data.status === 'confirmed' && data.payment_status === 'paid' && data.whatsapp_delivery_pending
-        ? '\nडिलीवरी पता भरें: ' + await addressFormLink(data.id) : '';
+      let address = '';
+      if (data.payment_status === 'paid' && ['confirmed', 'packed'].includes(data.status)) {
+        const {data: form, error: formError} = await db.rpc('kgn_whatsapp_bill_form', {p_order: data.id});
+        if (formError) return reply('unavailable', temporary);
+        const label = form?.delivery_required ? 'डिलीवरी पता भरें' : form?.billing_required ? 'बिलिंग जानकारी दें' : '';
+        if (label) address = '\n' + label + ': ' + await addressFormLink(data.id);
+      }
       return reply('order_status_found', 'ऑर्डर #' + number + ' · ' + status + paid + address);
     }
     if (action === 'catalog_admin') {
