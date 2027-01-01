@@ -43,12 +43,27 @@ function cartProductIds(rows: Row[]) {
   return [...new Set(rows.map(row => listingProductId(row.sku)).filter((id): id is string => !!id))];
 }
 
-async function priceCart(rows: Row[]) {
+function sharedRows(lines: any[]): Row[] {
+  return lines.map(l=>({sku:listingProductKey(l.id),size:l.size,pack:l.pack,pieces:l.pieces,bundles:l.bundles}));
+}
+const sharedNonce = (revision: number) => revision.toString(16).padStart(24,'0');
+const sharedLines = (rows: Row[]) => rows.map(r=>({id:listingProductId(r.sku),size:r.size,pack:r.pack,pieces:r.pieces,bundles:r.bundles??1}));
+async function sharedCart(retailer: string, revision?: number, rows?: Row[]) {
+  const {data,error}=await db.rpc('kgn_whatsapp_cart',{p_retailer:retailer,
+    ...(rows?{p_revision:revision,p_lines:sharedLines(rows)}:{})});
+  if(error||!data||!Number.isSafeInteger(data.revision)||!Array.isArray(data.lines))throw Error('Shared cart unavailable');
+  return data;
+}
+
+async function priceCart(rows: Row[], retailer: string) {
   const ids = cartProductIds(rows);
   if (!ids.length) return;
   const {data,error}=await db.from('products').select('id,sku,name_hi,name_en,unit,size_options,pack_options,size_rates,stock_qty')
     .eq('published',true).in('id',ids);
   if (error) return;
+  const {data:priced,error:priceError}=await db.rpc('kgn_shared_cart_price',{p_retailer:retailer,p_lines:sharedLines(rows)});
+  if(priceError||!Array.isArray(priced))return;
+  for(const product of data)product.size_rates={...product.size_rates,...Object.fromEntries(priced.filter(l=>l.id===product.id).map(l=>[l.size,l.expected_unit_paise/100]))};
   const stock = await readSizeStock(ids);
   if (!stock || data.some(product => !stock.has(product.id))) return;
   return resolveRows(new Map(data.map(product=>[listingProductKey(product.id),{...product,size_stock:stock.get(product.id)}])),rows);
@@ -547,15 +562,18 @@ Deno.serve(async request => {
       const sku = purchase ?? body.sku;
       const shortPurchaseCode = readShortPurchaseCode(purchase);
       if (!validProductKey(sku)) return reply('invalid',refresh,{data:[]});
-      let cart=await readBasket(await key,shopper,policy,body.cart,now,'cart');
-      const unavailableCart = !cart && typeof body.cart === 'string' && body.cart.startsWith('cart.');
-      if (cart) {
-        const usedToken=await checkoutKey(await key,shopper,cart);
-        const digest=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(usedToken))));
-        const used=await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
-          .eq('tracking_hash','\\x'+digest).maybeSingle();
-        if (used.error) return reply('unavailable',temporary,{data:[]});
-        if (used.data) cart=undefined;
+      let shared=await sharedCart(retailer.user_id);
+      const supplied=await readBasket(await key,shopper,policy,body.cart,now,'cart');
+      const storedRows=sharedRows(shared.lines);
+      const nonce=sharedNonce(shared.revision);
+      let cart=storedRows.length?{rows:storedRows,nonce,expires:now+7200,removal:supplied?.nonce===nonce?supplied.removal:undefined}:undefined;
+      const liveToken=cart?await issueBasket(await key,shopper,policy,cart.rows,now,undefined,nonce,cart.removal):'cleared';
+      const unavailableCart=false; // The shared database, not a contact token, owns the cart.
+      async function saveRows(next: Row[]) {
+        const result=await sharedCart(retailer.user_id,shared.revision,next);
+        shared=result;
+        const rows=sharedRows(result.lines);
+        return {ok:result.state==='ready',token:rows.length?await issueBasket(await key,shopper,policy,rows,now,undefined,sharedNonce(result.revision)):'cleared'};
       }
       const removalPage = basketRemovalPage(body.choice);
       const expiredCartNotice = 'पिछला कार्ट अब उपलब्ध नहीं है। «नया कार्ट शुरू करें» चुनकर साइज़ और पीस दोबारा जोड़ें।';
@@ -579,7 +597,9 @@ Deno.serve(async request => {
       if (unavailableCart && body.choice !== 'cart:clear') {
         return reply('cart_open',expiredCartNotice,{cart_token:body.cart});
       }
-      const token=cart?body.cart:'';
+      const token=cart?liveToken:'';
+      if(shared.order && body.choice!=='cart:bill' && body.choice!=='cart:back' && body.choice!=='cart:designs')return reply('cart_open','ऑर्डर #'+shared.order.order_number+' का भुगतान बाकी है। आइटम सुरक्षित हैं। «एक साथ बिल देखें» से उसी भुगतान को खोलें।',{cart_token:liveToken});
+      if(supplied && supplied.nonce!==nonce && body.choice!=='cart:bill' && body.choice!=='cart:back' && body.choice!=='cart:designs')return reply('cart_open','कार्ट ऐप या WhatsApp पर बदल चुका है। नया मेन्यू खोलकर फिर चुनें।',{cart_token:liveToken});
       const prompt='नया साइज़ जोड़ने या मात्रा बदलने के लिए इसी संदेश का «साइज़ व पीस चुनें» खोलें। नया कार्ट टोटल दिखने के बाद «एक साथ बिल देखें» चुनें।';
       if (removalPage !== undefined) {
         if (!cart) return reply('cart_open','कार्ट खाली है। साइज़ और पीस चुनें।',{cart_token:'cleared'});
@@ -602,16 +622,18 @@ Deno.serve(async request => {
           return reply('cart_open', cart ? 'यह आइटम अब कार्ट में नहीं है।' : 'कार्ट खाली है। साइज़ और पीस चुनें।',
             {cart_token: token || 'cleared'});
         }
-        if (!rows.length) return reply('cart_open','चुने हुए आइटम हट गए। कार्ट अब खाली है।',{cart_token:'cleared'});
-        const bill = await priceCart(rows);
+        const saved=await saveRows(rows);
+        if(!saved.ok)return reply('cart_open','कार्ट दूसरी जगह बदला है। नया मेन्यू खोलें।',{cart_token:saved.token});
+        if (!rows.length) return reply('cart_open','चुने हुए आइटम हट गए। कार्ट अब खाली है।',{cart_token:saved.token});
+        const bill = await priceCart(rows,retailer.user_id);
         const summary = bill ? basketSummary(bill) : 'बाकी आइटम कार्ट में हैं। उनमें से कुछ की उपलब्धता बदल गई है।';
-        const updated = await issueBasket(await key, shopper, policy, rows, now);
+        const updated = saved.token;
         return reply('cart_open',(cart.rows.length-rows.length)+' आइटम हटाए गए।\n\n'+summary+'\n\n'+prompt,{cart_token:updated});
       }
-      if (body.choice==='cart:clear') return reply('cart_open','कार्ट खाली है। फिर से साइज़ और पीस चुनें।',{cart_token:'cleared'});
+      if (body.choice==='cart:clear') {const saved=await saveRows([]);return reply('cart_open',saved.ok?'कार्ट खाली है। फिर से साइज़ और पीस चुनें।':'कार्ट दूसरी जगह बदला है। नया मेन्यू खोलें।',{cart_token:saved.token});}
       if (body.choice==='cart:designs') return reply('cart_designs','अगला डिज़ाइन चुनें।',{cart_token:token});
       if (body.choice === 'cart:back' || (typeof body.choice==='string' && /^cart:page:\d{1,2}$/.test(body.choice))) {
-        const current = cart ? await priceCart(cart.rows) : undefined;
+        const current = cart ? await priceCart(cart.rows,retailer.user_id) : undefined;
         const updated=body.choice==='cart:back' && cart?.removal?.length
           ? await issueBasket(await key,shopper,policy,cart.rows,now,undefined,cart.nonce)
           : token;
@@ -627,7 +649,7 @@ Deno.serve(async request => {
       }
       if (body.choice==='cart:bill') {
         if (!cart) return reply('cart_open','कार्ट खाली है या उसकी अवधि पूरी हो गई। साइज़ और पीस चुनें।',{cart_token:''});
-        const bill=await priceCart(cart.rows);
+        const bill=shared.order?{subtotal:shared.subtotal_paise,quantity:shared.pieces,lines:shared.lines.map((l:any)=>({...l,name:l.name||'डिज़ाइन',rate:l.expected_unit_paise}))}:await priceCart(cart.rows,retailer.user_id);
         if (!bill) return reply('cart_open','कार्ट में कुछ चुने पीस अभी उपलब्ध नहीं हैं। «आइटम हटाएँ» से चयन बदलें।',{cart_token:token});
         const billToken=await issueBasket(await key,shopper,policy,cart.rows,now,bill.subtotal,cart.nonce);
         const review=paymentReview(billToken,body.confirmation_mode==='button');
@@ -678,19 +700,30 @@ Deno.serve(async request => {
       if (add && previous) row.bundles=(previous.bundles??1)+1;
       const rows=[...current.filter(r=>!(add?sameBundle(r):sameSize(r))),row]
         .sort((a,b)=>a.sku.localeCompare(b.sku)||a.size.localeCompare(b.size)||a.pack-b.pack||a.pieces-b.pieces);
-      const bill=await priceCart(rows);
+      const bill=await priceCart(rows,retailer.user_id);
       if (!bill) return reply('cart_open','चुना माल अभी उपलब्ध नहीं है या कार्ट की सीमा पूरी हो गई है। दूसरा विकल्प चुनें।',{cart_token:token});
       const same=!add && matching.length===1 && previous && (previous.bundles??1)===1;
       const notice=add?row.pieces+' पीस और जोड़े गए।\n\n'
         : same?'यह साइज़ और मात्रा पहले से कार्ट में हैं।\n\n'
         : edited?.[1]==='set'?'इस साइज़ की मात्रा '+row.pieces+' पीस कर दी गई।\n\n':'';
-      return reply('cart_open',notice+basketSummary(bill)+'\n\n'+prompt,
-        {cart_token:same?token:await issueBasket(await key,shopper,policy,rows,now)});
+      const saved=await saveRows(rows);
+      return reply('cart_open',saved.ok?notice+basketSummary(bill)+'\n\n'+prompt:'कार्ट दूसरी जगह बदला है। नया मेन्यू खोलें।',{cart_token:saved.token});
     }
 
     const confirmed = action === 'confirm' && typeof body.confirmation === 'string' && typeof body.quote_token === 'string' &&
       body.confirmation.trim().toUpperCase() === confirmationCode(body.quote_token);
     const multi = confirmed ? await readBasket(await key,shopper,policy,body.quote_token,now,'bill') : undefined;
+    if(confirmed){
+      const shared=await sharedCart(retailer.user_id);
+      if(shared.order){
+        const link=allowedPaymentURL(shared.order.payment_url);
+        return reply(link?'payment_ready':'payment_pending','ऑर्डर '+shared.order.order_number+' · देय '+rupees(shared.subtotal_paise)+'। उसी ऑर्डर का भुगतान खोलें।',{order_id:shared.order.id,payment_url:link});
+      }
+      if(multi){
+        const currentLines=shared.lines.map(({id,size,pack,pieces,bundles}:any)=>({id,size,pack,pieces,bundles}));
+        if(multi.nonce!==sharedNonce(shared.revision)||JSON.stringify(sharedLines(multi.rows))!==JSON.stringify(currentLines))return reply('invalid',refresh);
+      }
+    }
     const quote = confirmed && !multi ? await verifyQuote(await key, shopper, policy, body.quote_token, now) : undefined;
     const selection = action === 'quote' ? selectionFrom(body.variant, body.delivery) : quote;
     if (!selection && !multi) return reply('invalid', refresh);
@@ -719,7 +752,7 @@ Deno.serve(async request => {
     if (!orderId) {
       let lines;
       if (multi) {
-        const cartBill=await priceCart(multi.rows);
+        const cartBill=await priceCart(multi.rows,retailer.user_id);
         if (!cartBill || cartBill.subtotal!==subtotal) return reply('invalid',refresh);
         lines=cartBill.lines.map(({name,rate,...line})=>line);
       } else if (selection) {
@@ -738,6 +771,7 @@ Deno.serve(async request => {
         ? await db.rpc('kgn_prepare_whatsapp_cart', {...params, p_buyer:buyer})
         : await db.rpc('kgn_prepare_retailer_checkout', {...params, p_buyer:{...buyer,pincode:selection?.pin}, p_phone_user:null});
       if (orderError) return reply('invalid', refresh);
+      if(prepared?.shared_existing){const link=allowedPaymentURL(prepared.url);return reply(link?'payment_ready':'payment_pending','ऑर्डर '+prepared.order_number+' · देय '+rupees(prepared.amount)+'। उसी ऑर्डर का भुगतान खोलें।',{order_id:prepared.id,payment_url:link});}
       orderId = prepared?.id;
     }
     if (typeof orderId !== 'string' || !uuid.test(orderId)) return reply('invalid', refresh);

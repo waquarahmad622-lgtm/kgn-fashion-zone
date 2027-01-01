@@ -9,7 +9,7 @@ function fixture(options={}){
  const db={auth:{getUser:async jwt=>{calls.push({authJWT:jwt});return options.authError?{error:{message:'Expired'},data:{user:null}}:{data:{user:options.user||{id:'verified-user',phone:'919000000000',phone_confirmed_at:new Date().toISOString()}}}}},rpc:async(name,args)=>{calls.push({name,args});
   if(name==='kgn_checkout_expiry_candidates')return {data:options.stale||[]};
   if(name==='kgn_release_expired_checkout')return {data:true};
-  if(name==='kgn_prepare_checkout'||name==='kgn_prepare_phone_checkout'||name==='kgn_prepare_retailer_checkout')return options.stockError?{error:{message:'Not enough unreserved stock'}}:{data:{id}};
+  if(name==='kgn_prepare_checkout'||name==='kgn_prepare_phone_checkout'||name==='kgn_prepare_retailer_checkout')return options.stockError?{error:{message:'Not enough unreserved stock'}}:{data:options.prepared||{id}};
   if(name==='kgn_claim_checkout_payment')return options.invalidKey?{error:{message:'Order ID or secure key is incorrect'}}:{data:options.claim||{amount:33000,expire_by:expiry}};
   throw Error('Unexpected RPC '+name);
  },from:table=>({select:()=>{const q={eq:()=>q,single:async()=>({data:{retailer_access_required:!!options.retailerGate}}),maybeSingle:async()=>({data:table==='kgn_orders'?{whatsapp_delivery_pending:options.pendingAddress===true}:options.retailerStatus===null?null:{status:options.retailerStatus||'approved'}})};return q},update:values=>{writes.push({table,values});const q={eq:()=>q,select:()=>q,maybeSingle:async()=>({data:{id},error:null}),then:resolve=>Promise.resolve({error:null}).then(resolve)};return q}})};
@@ -26,6 +26,15 @@ function fixture(options={}){
 }
 const request=(body={},origin='https://waquarahmad622-lgtm.github.io')=>new Request('https://test.supabase.co/functions/v1/kgn-checkout',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({token,buyer:{name:'Test buyer'},lines:[{id,pack:3,pieces:3,bundles:1,size:'S'}],expected_subtotal:33000,policy:'orders-v2',...body})});
 (async()=>{
+ for(const url of ['https://rzp.io/existing','https://attacker.invalid/pay']){
+  const f=fixture({retailerGate:true,prepared:{id,order_number:10037,shared_existing:true,url,amount:201000}});
+  const req=request();req.headers.set('Authorization','Bearer fixture-retailer');
+  const r=await f.handler(req);
+  const data=await r.json();
+  if(url.includes('rzp.io')){assert.equal(r.status,200);assert.equal(data.id,id);assert.equal(data.shared_existing,true);assert.equal(data.amount,201000)}else assert.equal(r.status,503);
+  assert.equal(f.posts(),0);assert.equal(f.calls.some(c=>c.name==='kgn_claim_checkout_payment'),false);
+ }
+
  let f=fixture();assert.equal((await f.handler(request({},'https://attacker.example'))).status,403);assert.equal(f.calls.length,0);
  f=fixture();assert.equal((await f.handler(request({token:'short'}))).status,400);assert.equal(f.calls.length,0);
  f=fixture({stockError:true});assert.equal((await f.handler(request())).status,409);assert.equal(f.posts(),0);
