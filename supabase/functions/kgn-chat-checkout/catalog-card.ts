@@ -44,3 +44,22 @@ export async function sendCataloguePhoto(key: string | undefined, phone: string,
   }
 }
 
+// A product link is captured in each message, rather than a mutable contact SKU.
+// Uses Botbiz's documented session CTA endpoint; never retries an ambiguous send.
+export async function sendCatalogueChoice(key: string | undefined, phone: string, image: string, caption: string, purchaseUrl: string) {
+  if (!key || !/^[6-9]\d{9}$/.test(phone) || !image || caption.length>950) return false;
+  try {
+    const target=new URL(purchaseUrl);
+    if(target.origin!=='https://wa.me'||target.pathname!=='/917388111630'||
+      !/^KGNSHOP P(?:[A-F0-9]{32}|[1-9][0-9]{3,8})$/.test(target.searchParams.get('text')||''))return false;
+    const res=await fetch(apiRoot+'/whatsapp/message/interactive',{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
+      headers:{'X-API-Key':key,'Content-Type':'application/json'},
+      body:JSON.stringify({channelId,to:'91'+phone,type:'cta_url',headerType:'image',headerUrl:image,
+        body:caption+'\n\nसाइज़, पैक और पीस चुनें।',buttonLabel:'साइज़/पैक/पीस चुनें',buttonUrl:target.href}),
+    });
+    const payload=await res.json();const id=payload?.data?.messages?.[0]?.id;
+    return res.ok&&payload?.success===true&&typeof id==='string'&&id.trim().length>0;
+  }catch{return false;}
+}
+

@@ -3,7 +3,7 @@ import { issueDeliveryChoice, saveChatDelivery, savedDeliveryMessage } from './d
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
-import { catalogueCard, sendCataloguePhoto } from './catalog-card.ts';
+import { catalogueCard, sendCataloguePhoto, sendCatalogueChoice } from './catalog-card.ts';
 import { buildGalleryResponse, emptyGalleryFields, readCataloguePurchase, readShortPurchaseCode } from './catalog-gallery.mjs';
 import { basketOptions, basketQuantityMenu, basketQuantitySelection, basketRemovalOptions, basketRemovalPage, basketRemovalSelection, basketSummary, basketWithoutRow, deliveryInput, issueBasket, readBasket, resolveRows, rowFromVariant, type Row } from './cart.ts';
 
@@ -310,7 +310,9 @@ Deno.serve(async request => {
           }
           const caption = photosFirst ? (index + 1) + '. ' + card.button_body
             : sendGalleryCard ? card.button_body : card.caption;
-          const accepted = await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
+          const accepted = purchaseList && approved
+            ? await sendCatalogueChoice(workspaceKey, phone, card.image_url, caption, card.purchase_url)
+            : await sendCataloguePhoto(workspaceKey, phone, card.image_url, caption);
           // A timeout may already have reached the provider: never retry a photo.
           if (!accepted) return failure('gallery_error', galleryUnavailable);
         }
@@ -320,7 +322,7 @@ Deno.serve(async request => {
         }
       }
       if (purchaseList) {
-        const rows = gallery.fields.cards.map((card, index) => {
+        const rows = approved ? [] : gallery.fields.cards.map((card, index) => {
           const product = data[index];
           const title = product.name_hi || product.name_en || product.sku || 'डिज़ाइन';
           return {
