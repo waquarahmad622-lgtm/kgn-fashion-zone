@@ -1,0 +1,27 @@
+name: KGN saved delivery confirmation
+
+on:
+  pull_request:
+    paths:
+      - 'whatsapp-delivery.*'
+      - 'supabase/migrations/*_kgn_saved_delivery_confirmation.sql'
+      - 'tests/saved-delivery-*'
+      - '.github/workflows/kgn-saved-delivery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  saved-delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node tests/saved-delivery-form.cjs
+      - run: node tests/saved-delivery-database.mjs
