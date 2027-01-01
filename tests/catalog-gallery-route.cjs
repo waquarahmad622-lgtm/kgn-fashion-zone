@@ -79,6 +79,7 @@ function setup(options={}) {
     require(name){
       if(name.startsWith('npm:@supabase/supabase-js@'))return {createClient:()=>db};
       if(name==='../_shared/order-address-token.ts')return localModule('../_shared/order-address-token.ts');
+      if(name==='./delivery-chat.ts')return localModule('./delivery-chat.ts');
       if(name==='./checkout.ts')return {...checkout,signingKey:()=>Promise.resolve({})};
       if(name==='./catalog-gallery.mjs')return gallery;
       if(name==='./catalog-add.ts'||name==='./cart.ts')return {};
