@@ -6,6 +6,9 @@ on:
       - 'whatsapp-delivery.*'
       - 'supabase/migrations/*_kgn_saved_delivery_confirmation.sql'
       - 'tests/saved-delivery-*'
+      - 'tests/delivery-chat.cjs'
+      - 'supabase/functions/kgn-chat-checkout/delivery-chat.ts'
+      - 'supabase/functions/kgn-chat-checkout/index.ts'
       - '.github/workflows/kgn-saved-delivery.yml'
   workflow_dispatch:
 
@@ -25,3 +28,4 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node tests/saved-delivery-form.cjs
       - run: node tests/saved-delivery-database.mjs
+      - run: node tests/delivery-chat.cjs

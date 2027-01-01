@@ -1,4 +1,5 @@
 import { signOrderAddress, verifyOrderAddress } from '../_shared/order-address-token.ts';
+import { issueDeliveryChoice, saveChatDelivery, savedDeliveryMessage } from './delivery-chat.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 import { checkoutKey, confirmationCode, hex, listingProductId, listingProductKey, listVariants, phoneNumber, pricedSelection, readSizeStockRows, rupees, selectionFrom, signingKey, signQuote, validProductKey, verifyQuote, type Product } from './checkout.ts';
 import { addListing, manageAdminMenu, manageListing } from './catalog-add.ts';
@@ -487,16 +488,29 @@ Deno.serve(async request => {
     if (eligible.data.length !== 1) return reply('approval_required', blocked);
     const retailer = eligible.data[0];
     if (action === 'delivery_status') {
-      const {data,error} = await db.from('kgn_orders').select('id').eq('retailer_user_id',retailer.user_id)
-        .eq('phone',phone).eq('status','confirmed').eq('payment_status','paid')
+      const {data,error} = await db.from('kgn_orders').select('id,order_number').eq('retailer_user_id',retailer.user_id)
+        .eq('phone',phone).in('status',['confirmed','packed']).eq('payment_status','paid')
         .eq('whatsapp_delivery_pending',true).limit(2);
       if (error) return reply('unavailable',temporary,{},503);
-      if (data.length > 1) return reply('delivery_ready','', { delivery_url: '' });
+      if (data.length > 1) return reply('delivery_ready','', { delivery_url: '', delivery_token: '' });
       if (data.length) {
+        const {data:form,error:formError}=await db.rpc('kgn_whatsapp_bill_form',{p_order:data[0].id});
+        if(formError)return reply('unavailable',temporary,{delivery_token:''},503);
+        if(form?.state!=='ready')return reply('delivery_pending',temporary,{delivery_token:''});
+        if(!form.billing_required&&form.saved_delivery){
+          const token=await issueDeliveryChoice(await key,data[0].id,retailer.user_id,phone,form.saved_delivery);
+          if(token)return reply('delivery_saved_choice',savedDeliveryMessage(data[0].order_number,retailer.contact_name,form.saved_delivery),{delivery_token:token});
+        }
         const deliveryUrl = await addressFormLink(data[0].id);
-        return reply('delivery_ready', 'मोबाइल नंबर, पूरा पता, शहर और पिन कोड फ़ॉर्म में भरें।\n' + deliveryUrl, { delivery_url: deliveryUrl });
+        return reply(form.billing_required?'delivery_form_required':'delivery_ready',
+          'ऑर्डर #'+data[0].order_number+' की डिलीवरी और बिलिंग जानकारी यहाँ पुष्टि करें:\n'+deliveryUrl,
+          {delivery_url:deliveryUrl,delivery_token:''});
       }
-      return reply('delivery_pending','इस नंबर पर पूरा डिलीवरी पता बाकी वाला भुगतान अभी नहीं मिला। भुगतान की पुष्टि मिलने पर «डिलीवरी पता» फिर भेजें।');
+      return reply('delivery_pending','इस नंबर पर पूरा डिलीवरी पता बाकी वाला भुगतान अभी नहीं मिला। भुगतान की पुष्टि मिलने पर «डिलीवरी पता» फिर भेजें।',{delivery_token:''});
+    }
+    if (action === 'delivery_chat_submit') {
+      const result=await saveChatDelivery(db,await key,retailer.user_id,phone,body,deliveryInput);
+      return reply(result.state,result.message);
     }
     if (action === 'delivery_submit') {
       const delivery = deliveryInput(body.address_form ?? body.details);
