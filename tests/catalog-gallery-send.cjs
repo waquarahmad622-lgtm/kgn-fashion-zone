@@ -106,20 +106,19 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
       assert.equal(cursor,i===slots.length-1?'':expectedPrefix+all[i].id);
     }
   });
-  await check('the existing purchase list sends the page photos before exposing the matching designs',async()=>{
-    const p=provider(),f=sendFixture(p,{action:'catalog_photos_with_menu'});
+  await check('the existing purchase entry sends product cards before navigation only',async()=>{
+    const p=choices(),f=sendFixture(p,{action:'catalog_photos_with_menu'});
     const result=await f.invoke({cursor:'page:start'});
     const pictured=products.slice(0,4);
     assert.equal(p.calls.length,pictured.length);
     assert.deepEqual(result.body.data.map(row=>row.id),[
-      ...pictured.map(row=>'P'+row.id.replaceAll('-','').toUpperCase()),
       'page:'+pictured.at(-1).id,'menu:main',
     ]);
     p.calls.forEach((row,i)=>{
-      assert.ok(row.caption.startsWith((i+1)+'. '));
-      assert.doesNotMatch(row.caption,/https?:\/\//);
+      assert.ok(row.body.startsWith((i+1)+'. '));
+      assert.doesNotMatch(row.body,/https?:\/\//);
     });
-    const fail=await sendFixture(provider(()=>({ok:false})),{action:'catalog_photos_with_menu'}).invoke();
+    const fail=await sendFixture(choices(()=>({ok:false,json:async()=>({success:false})})),{action:'catalog_photos_with_menu'}).invoke();
     assert.deepEqual(fail.body.data.map(row=>row.id),['menu:main']);
   });
   await check('photos-first entry accepts four photos before offering their exact design IDs',async()=>{
@@ -178,6 +177,42 @@ function sendFixture(p,options={}){return setup({action:'gallery_send',products,
   });
   await check('catalog_gallery remains read-only with the same provider configured',async()=>{
     const p=provider(),r=await sendFixture(p,{action:'catalog_gallery'}).invoke();assert.equal(r.body.state,'gallery_approved');assert.equal(p.calls.length,0);
+  });
+  function choices(result=()=>accepted()) {
+    const calls=[];
+    return {calls,fetch:async(url,args)=>{
+      assert.equal(url,'https://app.botbiz.io/api/workspace/v1/whatsapp/message/interactive');
+      const body=JSON.parse(args.body);assert.equal(body.to,'919000000000');
+      assert.equal(body.type,'cta_url');assert.equal(body.headerType,'image');
+      assert.equal(body.buttonLabel,'साइज़/पैक/पीस चुनें');assert.ok(body.buttonLabel.length<=20);
+      assert.ok(body.body.length<=1024);assert.match(body.body,/साइज़, पैक और पीस चुनें।$/);
+      assert.doesNotMatch(body.body,/ऐप|https?:\/\//);calls.push(body);return result(calls.length);
+    }};
+  }
+  await check('WhatsApp order attaches an immutable product-specific option to each of four photos',async()=>{
+    const p=choices(),r=await sendFixture(p,{action:'catalog_photos_with_menu'}).invoke();
+    assert.equal(r.body.state,'catalog');assert.equal(p.calls.length,4);
+    p.calls.forEach((card,i)=>{assert.match(card.headerUrl,new RegExp('fixture-'+(i+1)+'\\.jpg$'));checkPurchaseButton(card.buttonUrl,products[i]);});
+    assert.deepEqual(r.body.data.map(x=>x.id),['page:'+products[3].id,'menu:main']);
+    assert.equal(new Set(p.calls.map(c=>c.buttonUrl)).size,4);
+  });
+  await check('old product button remains tied to its own code after later cards and pages',async()=>{
+    const p=choices(),f=sendFixture(p,{action:'catalog_photos_with_menu'});await f.invoke();
+    const original=p.calls.map(c=>c.buttonUrl);await f.invoke();
+    original.forEach((url,i)=>checkPurchaseButton(url,products[i]));
+    assert.deepEqual(p.calls.slice(0,4).map(c=>c.buttonUrl),original);
+  });
+  await check('no trailing product chooser on last page, only existing main menu',async()=>{
+    const p=choices(),r=await sendFixture(p,{action:'catalog_photos_with_menu',products:products.slice(0,2)}).invoke();
+    assert.equal(p.calls.length,2);assert.deepEqual(r.body.data.map(x=>x.id),['menu:main']);
+  });
+  await check('per-card order options stop if approval changes during the batch',async()=>{
+    const p=choices(),r=await sendFixture(p,{action:'catalog_photos_with_menu',retailers:n=>n<=2?[{user_id:'owner'}]:[]}).invoke();
+    assert.equal(p.calls.length,1);assert.equal(r.body.state,'gallery_error');
+  });
+  await check('interactive failure is not retried or replaced by an app/photo fallback',async()=>{
+    const p=choices(()=>({ok:false,json:async()=>({success:false})})),r=await sendFixture(p,{action:'catalog_photos_with_menu'}).invoke();
+    assert.equal(p.calls.length,1);assert.equal(r.body.state,'gallery_error');
   });
   await check('manual next page uses the returned cursor and refreshes revoked approval before sending',async()=>{
     let approved=true;const all=[1,2,3,4,5,6].map(fixtureProduct),p=provider();

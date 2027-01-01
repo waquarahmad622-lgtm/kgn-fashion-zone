@@ -68,7 +68,7 @@ function setup(options={}) {
   let handler;
   const sender={exports:{}};
   vm.runInNewContext(senderSource.outputText,{
-    exports:sender.exports,module:sender,AbortSignal,
+    exports:sender.exports,module:sender,AbortSignal,URL,
     require(name){assert.equal(name,'./checkout.ts');return checkout;},
     fetch:options.providerFetch||(()=>{throw new Error('Provider requests forbidden in read-only gallery fixture');}),
   });
