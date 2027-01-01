@@ -1,0 +1,35 @@
+name: KGN shared cart
+on:
+  pull_request:
+    paths:
+      - 'shared-cart.js'
+      - 'customer-bundles.js'
+      - 'commerce.js'
+      - 'supabase/functions/kgn-chat-checkout/**'
+      - 'supabase/functions/kgn-checkout/**'
+      - 'supabase/migrations/*shared_customer_cart.sql'
+      - 'tests/shared-cart*'
+      - 'tests/direct-checkout.cjs'
+      - '.github/workflows/kgn-shared-cart.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-cart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify shared cart, isolation and checkout reuse without external calls
+        run: |
+          node tests/shared-cart-database.mjs
+          node tests/shared-cart-ui.cjs
+          node tests/shared-cart-bundles.cjs
+          node tests/shared-cart-http.cjs
+          node tests/direct-checkout.cjs
+          node tests/checkout-ui.cjs

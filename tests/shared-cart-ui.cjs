@@ -1,0 +1,26 @@
+const {JSDOM,VirtualConsole}=require('jsdom'),fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const read=f=>fs.readFileSync(require('path').join(__dirname,'..',f),'utf8');
+const wait=()=>new Promise(r=>setTimeout(r,0)),id='11111111-1111-4111-8111-111111111111';
+(async()=>{
+ const errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>{if(!/navigation/.test(e.message))errors.push(e)});
+ const dom=new JSDOM('<div id="cartItems"></div>',{runScripts:'outside-only',url:'https://fixture.invalid',pretendToBeVisual:true,virtualConsole:vc}),w=dom.window;
+ w.eval=code=>vm.runInContext(code,dom.getInternalVMContext());
+ await wait();let owner='A',rendered=[],calls=[],fail=false,hold=null;
+ let state={state:'ready',revision:0,lines:[],pieces:0,subtotal_paise:0,order:null};
+ w.KGNRetailer={allowed:()=>!!owner,profile:()=>({user_id:owner})};
+ w.KGNBundle={replaceShared:x=>{rendered=JSON.parse(JSON.stringify(x))}};
+ w.fixtureDB={rpc:async(name,args)=>{assert.equal(name,'kgn_my_cart');calls.push(args);if(hold)await hold;if(fail)return {error:{message:'offline'}};if(args){if(args.p_revision!==state.revision)return {data:{...state,state:'conflict'}};state={...state,revision:state.revision+1,lines:JSON.parse(JSON.stringify(args.p_lines)),pieces:args.p_lines.reduce((n,l)=>n+l.pieces*l.bundles,0),subtotal_paise:40500}}return {data:JSON.parse(JSON.stringify(state))}}};
+ w.eval('let sb=window.fixtureDB;');w.eval(read('shared-cart.js'));await wait();
+ assert.equal(w.KGNSharedCart.ready(),true);assert.deepEqual(rendered,[]);
+ const line={id,size:'16-18',pack:3,pieces:3,bundles:1,expected_unit_paise:13500};
+ assert.equal(await w.KGNSharedCart.commit([line]),true);assert.equal(rendered[0].pieces,3);assert.equal(w.KGNSharedCart.rate(id,'16-18'),13500);
+ state={...state,revision:state.revision+1,lines:[{...line,pieces:6,pack:6}],pieces:6,subtotal_paise:81000};await w.KGNSharedCart.refresh();assert.equal(rendered[0].pieces,6);
+ state={...state,revision:state.revision+1,lines:[line],pieces:3};assert.equal(await w.KGNSharedCart.commit([]),false);assert.equal(rendered[0].pieces,3,'conflict must load latest data without replacing it');
+ state={...state,revision:state.revision+1,order:{id:'order-fixture',order_number:10037,payment_url:'https://rzp.io/existing'},pieces:12,subtotal_paise:201000};await w.KGNSharedCart.refresh();assert.match(w.document.getElementById('kgnSharedCartStatus').textContent,/10037/);assert.match(w.document.getElementById('kgnSharedCartStatus').textContent,/2010/);assert.equal(w.document.querySelector('a').href,'https://rzp.io/existing');let count=calls.length;assert.equal(await w.KGNSharedCart.commit([]),false);assert.equal(calls.length,count,'pending order must not write another draft');
+ state={...state,order:{...state.order,payment_url:'https://attacker.invalid/pay'}};await w.KGNSharedCart.refresh();assert.equal(w.document.querySelector('a'),null);
+ fail=true;await w.KGNSharedCart.refresh();assert.equal(w.KGNSharedCart.ready(),false);assert.equal(await w.KGNSharedCart.commit([]),false);fail=false;
+ owner='';await w.KGNSharedCart.refresh();assert.deepEqual(rendered,[]);assert.equal(w.document.getElementById('kgnSharedCartStatus').hidden,true);
+ owner='B';state={state:'ready',revision:0,lines:[],pieces:0,subtotal_paise:0,order:null};await w.KGNSharedCart.refresh();assert.deepEqual(rendered,[]);assert.equal(w.KGNSharedCart.ready(),true);
+ let release;hold=new Promise(r=>release=r);const slow=w.KGNSharedCart.refresh();owner='';await w.KGNSharedCart.refresh();release();await slow;assert.deepEqual(rendered,[],'late response cannot leak previous account cart');assert.equal(w.KGNSharedCart.ready(),false);
+ assert.deepEqual(errors,[]);w.close();console.log('PASS shared cart UI: bidirectional refresh/CAS, pending #10037 payment reuse, unsafe URL, offline lock, logout and late-response isolation');
+})().catch(e=>{console.error(e);process.exitCode=1});

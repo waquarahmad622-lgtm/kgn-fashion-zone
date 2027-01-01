@@ -148,6 +148,10 @@ Deno.serve(async req => {
         ...(retailerUser ? { p_phone_user: verifiedUser, p_retailer: retailerUser } : verifiedUser ? { p_phone_user: verifiedUser } : {}),
       });
       if (error) return json({ error: error.message }, 409);
+      if (data.shared_existing) {
+        if (!data.url) return json({id:data.id,error:'Existing order payment is being prepared. Refresh the shared cart.'},409);
+        return json({id:data.id,order_number:data.order_number,url:paymentURL(data.url),amount:data.amount,shared_existing:true});
+      }
       id = data.id;
     }
     let needsDeliveryForm = false;
