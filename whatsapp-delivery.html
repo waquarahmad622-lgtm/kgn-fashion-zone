@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>डिलीवरी पता · K.G.N. Fashion Zone</title>
 <link rel="stylesheet" href="./admin.css">
-<script src="./whatsapp-delivery.js?v=billing-1" defer></script>
+<script src="./whatsapp-delivery.js?v=saved-delivery-1" defer></script>
 </head>
 <body>
 <main class="wrap">
@@ -15,6 +15,11 @@
  <p>K.G.N. FASHION ZONE</p>
  <p id="deliveryStatus" role="status" aria-live="polite"></p>
  <form id="deliveryForm" hidden>
+  <section id="savedDelivery" hidden>
+   <h2>पिछला सेव डिलीवरी पता</h2>
+   <p id="savedDeliveryAddress" style="white-space:pre-line"></p>
+   <button id="editDelivery" type="button">पता बदलें</button>
+  </section>
   <fieldset id="deliveryFields" hidden disabled>
   <legend>डिलीवरी पता</legend>
   <label>डिलीवरी का मोबाइल नंबर<input name="mobile" type="tel" inputmode="tel" autocomplete="tel" required maxlength="13" pattern="(?:\+?91)?[6-9][0-9]{9}"></label>
